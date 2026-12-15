@@ -5,9 +5,10 @@ import json
 import sys
 from pathlib import Path
 
-import jax
 import numpy as np
 import pytest
+
+jax = pytest.importorskip("jax")
 
 jax.config.update("jax_enable_x64", True)
 import jax.numpy as jnp  # noqa: E402

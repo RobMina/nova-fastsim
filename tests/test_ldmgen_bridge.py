@@ -24,7 +24,7 @@ def _toy(n=5, seed=1):
     run = RunMeta(
         generator="toy", generator_version="0", pot=1e20, dm_sample="scattered",
         model=Model("vector_portal", 1e-3, 0.1, 0.005, 0.1, "scalar"), detector="test",
-        card="# toy card\ndark_matter_mass 0.005\n",
+        card="# toy card\ndark_matter_mass 0.005\nsignal_channel NCE_electron\n",
     )
     w = np.full(n, 1.0)
     dm = {"event": np.arange(n), "p4": p4, "vertex": np.zeros((n, 4)), "parent_pdg": 111,
