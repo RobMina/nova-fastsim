@@ -12,10 +12,10 @@ dependencies = [
     "novafastsim",
     "numpy",
     "jax",
-    # fit and gradient-check tooling shared with the other fast simulations; same pin as core[hepsim]
-    "hep-simlib @ git+https://github.com/RobMina/hep-simlib.git@b5868350f789f49dfc174110e72d55a40758de67",
+    # fit and gradient-check tooling shared with the other fast simulations; same pin as core
+    "hep-simlib @ git+https://github.com/RobMina/hep-simlib.git@18cd80e326313633ac9a800b5ad324dd3a8d276d",
     # cell, cell optics and NOvA APD backend; same pin as calib[fibre]
-    "scint-fibre-fastsim @ git+https://github.com/RobMina/scint-fibre-fastsim.git@d979b1a05169504bc4e1ee0115721e417f03ec73",
+    "scint-fibre-fastsim @ git+https://github.com/RobMina/scint-fibre-fastsim.git@7f6d1bbbfb6439eaa5db735193e0fea757fcd73b",
 ]
 
 [project.optional-dependencies]
