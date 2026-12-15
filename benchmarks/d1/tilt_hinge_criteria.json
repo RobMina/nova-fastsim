@@ -1,0 +1,61 @@
+{
+  "comment": "D1 study MU2r, declared 2026-12-14 before its run and any of its comparisons. Motivation (MU2m to MU2q scores, so not blind): above 6 GeV detsim puts too much visible energy in saturating hits. The only change so far that moved that term toward stock was MU2m's refit (longer and more tilted pieces); the piece count alone (MU2n) and the energy per piece did not, and two levers that also narrow or widen the shower (MU2p's length slope, MU2q's core fraction above a hinge) were set by the lateral profile and made the hot hits worse. MU2r tilts the pieces of high-energy showers only: the tilt scale is stoch_theta * (max(E, E_h) / E_h) ** stoch_theta_slope with MU2q's fixed hinge E_h of 5 GeV (Settings.stoch_theta_hinge). A tilted piece crosses more cells around the same centre, so it cools the hottest cells while the pieces' centres, and the mean lateral profile they sample, stay where they are. Showers below the hinge are MU2l's bit for bit, so only the events with a shower above 5 GeV can move the fitted slope. Only the slope is fitted; MU2l's other fitted values stay as a prior. The parent is MU2l; MU2m and MU2q are reported alongside. The record carries this file's sha256.",
+  "change": {
+    "stoch_theta_hinge": "Settings.stoch_theta_hinge 5000 MeV: a shower's Rayleigh tilt scale is stoch_theta times (max(E, 5 GeV) / 5 GeV) ** stoch_theta_slope, E the shower energy",
+    "fit": "the stochastic fit fits stoch_theta_slope alone (bounds [-1, 2], start 0, at most 60 evaluations); MU2l's fitted stoch_len, stoch_theta, stoch_tmax_sigma and stoch_gamma_frac are applied from MU2l's fit file (sha256 70b6557190ce324f1d3ae22d0e9e385891814c3d22db15e46c7f5bd800c8b568) as a fixed prior",
+    "unchanged": "n_stoch 256, MU2l's 768 shower-photon slots and the other MU2h settings, the shower profile, the pieces' centres, lengths, energies and counts, the rest of MU2l's fit (Nelder-Mead and its settings, the cell spectrum, the observables and residuals with no hot-share term, seed 3, the fixed keys, the train events, the other priors), the tests"
+  },
+  "model": {
+    "settings": {
+      "n_stoch": 256,
+      "n_shower_photons": 768,
+      "shower_photon_kmin": 0.2,
+      "secondary_steps": 24,
+      "secondary_step": 2.0,
+      "photon_steps": 96,
+      "photon_step": 2.5,
+      "stoch_theta_hinge": 5000.0
+    }
+  },
+  "fits_on_train": {
+    "stochastic": {
+      "method": "nelder-mead",
+      "initial_step": 0.1,
+      "max_nfev": 60,
+      "xatol": 0.002,
+      "fatol": 1.0,
+      "cell_spectrum": {
+        "lo": -1.0,
+        "width": 0.1,
+        "bins": 35,
+        "overflow": true
+      },
+      "params": [
+        "stoch_theta_slope"
+      ],
+      "bounds": {
+        "stoch_theta_slope": [
+          -1.0,
+          2.0
+        ]
+      },
+      "start": {
+        "stoch_theta_slope": 0.0
+      }
+    },
+    "birks": null,
+    "rest": "as fit_method_criteria.json: train chunks 0-9, the same events, observables other than the cell spectrum, residuals, seed 3, fixed keys; at most max_nfev chi2 evaluations (non-convergence reported as in MU2i); priors as MU2i's (the deposit refit, MU2e's and MU2f's switches, the Birks constant, the stoch_frac file and the MU2h settings file); MU2l's fitted stochastic parameters (stoch_len, stoch_theta, stoch_tmax_sigma, stoch_gamma_frac) are a prior here, fixed: MU2l's fit file (sha256 70b6557190ce324f1d3ae22d0e9e385891814c3d22db15e46c7f5bd800c8b568) is applied after the other priors and before this declaration's settings"
+  },
+  "tests": {
+    "unit": "the declaration differs from MU2l's only in stoch_theta_hinge and in the fitted parameter, its bounds, start and budget; a slope of 0 gives MU2l's pieces bit for bit; showers below the hinge are unchanged at any slope; above it each piece's tilt follows the declared power law and its energy, count, length, centre and times are unchanged; finite gradient in the slope; the full test suite passes",
+    "electron_L1": "as MU2l's, both floats; compared with MU2l, MU2m and MU2q",
+    "electron_L2": "as MU2l's electron level 2 with this refit, both floats",
+    "muon_L1": "as MU2l's muon level 1 with this refit, both floats",
+    "muon_L2": "as MU2l's muon level 2 with this refit, both floats",
+    "hot_hit_split": "d1_hot_hits_diag.py with this refit on train and test, both floats, MU2l's, MU2m's and MU2q's runs alongside",
+    "post_hoc_carried": "d1_hist_moments.py, d1_light_budget_diag.py (train and test), d1_shower_spread_diag.py (train), d1_soft_cells_diag.py (train), and the design check's hot-share objective (classes 0-2 / 2-6 / 6-8 / 8+ GeV) evaluated at MU2r's endpoint, labelled post hoc",
+    "regression_rule": "a histogram unflagged in MU2l and flagged here, in either float, is a regression; flagged in MU2l and unflagged here is reported as recovered"
+  },
+  "known_limit": "one power law above a fixed hinge, in the tilt scale only (the lengths, the profile and the energy per piece stay as MU2l's); the hinge is MU2q's, not fitted; the slope is set by about one train event in eight; the Rayleigh tilt is not folded, so at large scales some pieces point backwards",
+  "expectation_stated_in_advance": "The fit converges within its budget with its chi2 below its start; the start's chi2 equals MU2q's start within 0.01 (the same model at slope 0 and the same prior file). The slope is positive and at least 0.05 from 0: more tilt at high energy. On test and on train, in both floats: in the true-energy bins above 6 GeV the hot-hit distribution term moves toward zero from MU2l's, at least as far as MU2m's, and the light per visible MeV rises toward stock's; in the bins below 5 GeV the ratio, distribution and response terms equal MU2l's within 0.001; in the 5-6 GeV bin the distribution term stays within 0.005 of MU2l's; overall the light per visible MeV (light budget, test) rises above MU2l's; the share of visible energy in hits of 50 MeV and above and the saturated hits per event fall toward stock's. Post hoc, the hot share of the 8+ GeV class moves toward stock's and the 0-2 GeV class is unchanged. Electron level-1 ncells and level-2 nsig_hits do not get worse than MU2l's; lat_profile, birks_ratio, escint_frac, hit_pe and pe_per_mev_vs_dist are open; the muon flags do not change. Decision: if the distribution term above 8 GeV closes at least half of MU2l's gap on test and train in float64 and there is no regression, MU2r replaces MU2l as parent and the low-energy side is the next question; if the slope is positive but the term moves less than MU2m's, tilt alone is not enough and the next study adds a merged, floored high-energy hot-share term to the objective; if the slope is negative or within 0.05 of 0, the train objective rejects every piece lever above the hinge, and the next step is the objective itself (the hot-share term) after the scoring-method study (clustered errors)"
+}

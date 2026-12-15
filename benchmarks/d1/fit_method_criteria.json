@@ -1,0 +1,70 @@
+{
+  "comment": "D1 study MU2i, declared 2026-12-01 before its fit and before any of its comparisons. Motivation (post-hoc diagnostics after MU2h, so not blind): the stochastic fits since MU2d ended next to their declared starts. A chi2 scan and a gradient check on train showed the analytic Jacobian is exact (central differences agree to 1e-7 or better at steps below 1e-6 of each parameter) but describes chi2 only over steps far smaller than the fit takes: the cell-spectrum term bins cells in log energy, so its derivative is dominated by single faint cells whose log energy moves fast (a piece's end entering a cell; the last, partly filled photon slot), and the fixed-key chi2 is rough on the scale of the optimiser's steps. The 1-D scans put lower chi2 away from the start in stoch_gamma_frac, stoch_len and stoch_theta. The record carries this file's sha256.",
+  "change": {
+    "fit_method": "the stochastic fit minimises the same chi2 (sum of squared residuals) with Nelder-Mead instead of trust-region least squares on the analytic Jacobian; parameters mapped linearly to [0, 1] over their bounds, the initial simplex the start plus initial_step of each range along each axis (reflected inside the bounds), bounds enforced by the optimiser; forward evaluations only",
+    "errors": "not computed: the Jacobian-based covariance is not meaningful at the fit's scale (the record's errors are null)",
+    "unchanged": "the MU2h model and settings (shower_photons_criteria.json), the train events, observables, residuals and their uncertainties, seed 3 and the fixed keys, the parameters, bounds and start, the priors and every other setting"
+  },
+  "model": {
+    "settings": {
+      "n_stoch": 256,
+      "n_shower_photons": 96,
+      "shower_photon_kmin": 0.2,
+      "secondary_steps": 24,
+      "secondary_step": 2.0,
+      "photon_steps": 96,
+      "photon_step": 2.5
+    }
+  },
+  "fits_on_train": {
+    "stochastic": {
+      "method": "nelder-mead",
+      "initial_step": 0.1,
+      "max_nfev": 220,
+      "xatol": 0.002,
+      "fatol": 1.0,
+      "params": [
+        "stoch_len",
+        "stoch_theta",
+        "stoch_tmax_sigma",
+        "stoch_gamma_frac"
+      ],
+      "bounds": {
+        "stoch_len": [
+          1.0,
+          14.0
+        ],
+        "stoch_theta": [
+          0.05,
+          1.5
+        ],
+        "stoch_tmax_sigma": [
+          0.0,
+          2.0
+        ],
+        "stoch_gamma_frac": [
+          0.0,
+          0.5
+        ]
+      },
+      "start": {
+        "stoch_len": 8.0,
+        "stoch_theta": 0.5,
+        "stoch_tmax_sigma": 0.3,
+        "stoch_gamma_frac": 0.05
+      }
+    },
+    "birks": null,
+    "rest": "as shower_photons_criteria.json: train chunks 0-9, the same events, observables, residuals, seed 3, fixed keys; at most max_nfev chi2 evaluations (non-convergence reported: Nelder-Mead's own status and message, and whether the simplex shrank below xatol in the scaled parameters and fatol in chi2); priors as MU2h's (the deposit refit, MU2e's and MU2f's switches, the Birks constant, the stoch_frac file and the MU2h settings file)"
+  },
+  "tests": {
+    "unit": "the fit script's Nelder-Mead path recovers the minimum of a known rough bounded least-squares problem from the declared start and settings, respects the bounds, and leaves the least-squares path unchanged when the criteria name no method",
+    "electron_L1": "level 1 of criteria.json (d1_compare.py --sampled, test chunks 10-19) with the MU2h model and this refit, both floats; compared with MU2g and MU2h",
+    "electron_L2": "as MU2h's electron level 2 with this refit, both floats",
+    "muon_L1": "as MU2h's muon level 1 with this refit, both floats",
+    "muon_L2": "as MU2h's muon level 2 with this refit, both floats",
+    "post_hoc_carried": "d1_hist_moments.py, d1_light_budget_diag.py (train and test) and d1_shower_spread_diag.py (train), labelled post hoc",
+    "regression_rule": "a histogram unflagged in MU2h and flagged here, in either float, is a regression; flagged in MU2h and unflagged here is reported as recovered"
+  },
+  "expectation_stated_in_advance": "the fit moves away from the start and its chi2 ends at least a tenth below MU2h's (the 1-D scan's gain in stoch_gamma_frac alone), most of the gain in the cell-spectrum term while the fit's lateral-profile term rises; stoch_gamma_frac ends between 0.08 and 0.25, stoch_len below 8 (toward 5-6.5), stoch_theta below 0.5 (toward 0.3-0.4), stoch_tmax_sigma between 0 and 0.3; on test, cells with any energy and planes with energy rise further toward stock's but stay short of it at high energy, and the halo share stays roughly flat with energy (the photon picture does not grow with energy as stock's halo does); electron level-1 lat_profile worsens from MU2h's (more photon spread) and ncells' chi2 does not fall much; the light per true energy and the signal share fall further; escint_frac and birks_ratio change little; muon results change little; the fit uses most of its evaluation budget"
+}

@@ -1,0 +1,85 @@
+{
+  "comment": "D1 study MU2o, declared 2026-12-08 before its run and any of its comparisons. Motivation (MU2m and MU2n scores and post-hoc diagnostics, so not blind): in MU2l the light per visible MeV is low mainly in events above 6 GeV, where detsim puts too much visible energy in its hottest hits. MU2n showed that the 256-piece cap is not the cause (more pieces at MU2l's parameters left that term where it was), while MU2m's refit with longer, more tilted pieces moved it part of the way. Every piece's direction is drawn from one narrow Rayleigh tilt about the shower axis (MU2l's fit ended near the lower bound of stoch_theta), so the pieces of a high-energy shower run along the axis and pile their energy into the same cells. In a shower most of the energy is deposited by low-energy electrons whose directions are close to isotropic. MU2o lets a fitted fraction stoch_iso_frac of the pieces have isotropic directions (Settings.stoch_iso; chosen by their own random stream, the other draws unchanged), the rest keeping the Rayleigh tilt. The lateral spread of the pieces' centres is not changed: detsim's lateral RMS is already at or above stock's while it lights fewer cells (shower-spread diagnostic, private record), so spreading the centres is not the lever; spreading each piece's own energy across cells is. The parent is MU2l (one change); MU2m and MU2n are reported alongside. The record carries this file's sha256.",
+  "change": {
+    "stoch_iso": "Settings.stoch_iso true: the fraction stoch_iso_frac of the pieces has isotropic directions",
+    "fit": "stoch_iso_frac added to the stochastic fit (bounds [0, 1], start 0.2) and the evaluation budget raised from 220 to 300 for the fifth parameter; at stoch_iso_frac 0 the model is MU2l's bit for bit",
+    "unchanged": "n_stoch 256, MU2l's 768 shower-photon slots and the other MU2h settings, the rest of MU2l's fit (Nelder-Mead and its settings, the other parameters, bounds and start, the cell spectrum, the observables, residuals, seed 3, the fixed keys, the train events, the priors), the tests"
+  },
+  "model": {
+    "settings": {
+      "n_stoch": 256,
+      "n_shower_photons": 768,
+      "shower_photon_kmin": 0.2,
+      "secondary_steps": 24,
+      "secondary_step": 2.0,
+      "photon_steps": 96,
+      "photon_step": 2.5,
+      "stoch_iso": true
+    }
+  },
+  "fits_on_train": {
+    "stochastic": {
+      "method": "nelder-mead",
+      "initial_step": 0.1,
+      "max_nfev": 300,
+      "xatol": 0.002,
+      "fatol": 1.0,
+      "cell_spectrum": {
+        "lo": -1.0,
+        "width": 0.1,
+        "bins": 35,
+        "overflow": true
+      },
+      "params": [
+        "stoch_len",
+        "stoch_theta",
+        "stoch_tmax_sigma",
+        "stoch_gamma_frac",
+        "stoch_iso_frac"
+      ],
+      "bounds": {
+        "stoch_len": [
+          1.0,
+          14.0
+        ],
+        "stoch_theta": [
+          0.05,
+          1.5
+        ],
+        "stoch_tmax_sigma": [
+          0.0,
+          2.0
+        ],
+        "stoch_gamma_frac": [
+          0.0,
+          0.5
+        ],
+        "stoch_iso_frac": [
+          0.0,
+          1.0
+        ]
+      },
+      "start": {
+        "stoch_len": 8.0,
+        "stoch_theta": 0.5,
+        "stoch_tmax_sigma": 0.3,
+        "stoch_gamma_frac": 0.05,
+        "stoch_iso_frac": 0.2
+      }
+    },
+    "birks": null,
+    "rest": "as fit_method_criteria.json: train chunks 0-9, the same events, observables other than the cell spectrum, residuals, seed 3, fixed keys; at most max_nfev chi2 evaluations (non-convergence reported as in MU2i); priors as MU2i's (the deposit refit, MU2e's and MU2f's switches, the Birks constant, the stoch_frac file and the MU2h settings file)"
+  },
+  "tests": {
+    "unit": "the declaration differs from MU2l's only in stoch_iso and the fit's fifth parameter and budget; a fraction of 0 gives the pieces without the switch bit for bit; a fraction of 1 gives isotropic directions; a fraction f changes the directions of about f of the pieces and nothing else (energy, centres, times); the full test suite passes",
+    "electron_L1": "as MU2l's, both floats; compared with MU2l, MU2m and MU2n",
+    "electron_L2": "as MU2l's electron level 2 with this refit, both floats",
+    "muon_L1": "as MU2l's muon level 1 with this refit, both floats",
+    "muon_L2": "as MU2l's muon level 2 with this refit, both floats",
+    "hot_hit_split": "d1_hot_hits_diag.py with this refit on train and test, both floats, MU2l's, MU2m's and MU2n's runs alongside",
+    "post_hoc_carried": "d1_hist_moments.py, d1_light_budget_diag.py (train and test), d1_shower_spread_diag.py (train) and d1_soft_cells_diag.py (train), labelled post hoc",
+    "regression_rule": "a histogram unflagged in MU2l and flagged here, in either float, is a regression; flagged in MU2l and unflagged here is reported as recovered"
+  },
+  "known_limit": "one isotropic fraction for every piece, independent of depth and shower energy; n_stoch stays 256 (MU2n: the cap does not set the high-energy term)",
+  "expectation_stated_in_advance": "The fit converges within its budget with stoch_iso_frac above 0 and its chi2 at or below MU2l's (the model contains MU2l's at a fraction of 0); the other fitted parameters are open. On test and on train, in both floats: in the true-energy bins above 6 GeV the hot-hit distribution term moves toward zero from MU2l's, at least as far as MU2m's, and the light per visible MeV rises toward stock's; in the bins below 2 GeV the distribution term stays within 0.005 of MU2l's (the response terms are open); overall the light per visible MeV (light budget, test) rises above MU2l's; the share of visible energy in hits of 50 MeV and above and the saturated hits per event fall toward stock's; the cells with any energy (shower spread, train) rise toward stock's. Electron level-1 ncells and level-2 nsig_hits do not get worse than MU2l's; lat_profile, birks_ratio, escint_frac, hit_pe and pe_per_mev_vs_dist are open; the muon flags do not change. Decision: if the distribution term above 8 GeV closes at least half of MU2l's gap on test and train in float64 and there is no regression, the isotropic pieces replace MU2l as parent and the low-energy response deficit is the next question; if it moves less than MU2m's did, the piece directions are not the lever either, and the energy per piece (its length at fixed dE/dx) is the next study"
+}

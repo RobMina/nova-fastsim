@@ -1,0 +1,85 @@
+{
+  "comment": "D1 study MU2p, declared 2026-12-09 before its run and any of its comparisons. Motivation (MU2m to MU2o scores and a post-hoc design check on train, so not blind): detsim's share of energy in cells of 50 MeV and above is too low below 2 GeV and too high above 8 GeV, and the light per visible MeV is low mainly above 6 GeV, where too much visible energy sits in saturating hits. Piece parameters that do not depend on the shower energy cannot move both ends the right way, and the high-energy events (about 230 of the 2246 train events) are too few for an added objective term to steer the fit (design check: such a term gains 14 where the old terms charge 353 between MU2l and MU2m). MU2o's rule named the energy per piece (its length at fixed dE/dx) as the next lever. MU2p makes the piece length follow the shower energy: stoch_len * (E / 1 GeV) ** stoch_len_slope (Settings.stoch_len_energy), the piece count and energy per piece following at fixed stoch_dedx. At slope 0 the model is MU2l's bit for bit, and the fit starts at MU2l's fitted parameters with slope 0, so it starts from the parent (MU2o's fit from MU2l's declared start ended in a worse minimum). The parent is MU2l; MU2m and MU2o are reported alongside. The record carries this file's sha256.",
+  "change": {
+    "stoch_len_energy": "Settings.stoch_len_energy true: a shower's pieces have length stoch_len * (E / 1 GeV) ** stoch_len_slope, E the shower energy, within the old bounds (0.1 cm to 0.95 max_segment)",
+    "fit": "stoch_len_slope added to the stochastic fit (bounds [-1, 1]); the start is MU2l's fitted endpoint with slope 0 (MU2l's fit file sha256 70b6557190ce324f1d3ae22d0e9e385891814c3d22db15e46c7f5bd800c8b568); the evaluation budget raised from 220 to 300 for the fifth parameter",
+    "unchanged": "n_stoch 256, MU2l's 768 shower-photon slots and the other MU2h settings, the rest of MU2l's fit (Nelder-Mead and its settings, the other parameters and bounds, the cell spectrum, the observables and residuals with no hot-share term, seed 3, the fixed keys, the train events, the priors), the tests"
+  },
+  "model": {
+    "settings": {
+      "n_stoch": 256,
+      "n_shower_photons": 768,
+      "shower_photon_kmin": 0.2,
+      "secondary_steps": 24,
+      "secondary_step": 2.0,
+      "photon_steps": 96,
+      "photon_step": 2.5,
+      "stoch_len_energy": true
+    }
+  },
+  "fits_on_train": {
+    "stochastic": {
+      "method": "nelder-mead",
+      "initial_step": 0.1,
+      "max_nfev": 300,
+      "xatol": 0.002,
+      "fatol": 1.0,
+      "cell_spectrum": {
+        "lo": -1.0,
+        "width": 0.1,
+        "bins": 35,
+        "overflow": true
+      },
+      "params": [
+        "stoch_len",
+        "stoch_theta",
+        "stoch_tmax_sigma",
+        "stoch_gamma_frac",
+        "stoch_len_slope"
+      ],
+      "bounds": {
+        "stoch_len": [
+          1.0,
+          14.0
+        ],
+        "stoch_theta": [
+          0.05,
+          1.5
+        ],
+        "stoch_tmax_sigma": [
+          0.0,
+          2.0
+        ],
+        "stoch_gamma_frac": [
+          0.0,
+          0.5
+        ],
+        "stoch_len_slope": [
+          -1.0,
+          1.0
+        ]
+      },
+      "start": {
+        "stoch_len": 9.272116,
+        "stoch_theta": 0.08471,
+        "stoch_tmax_sigma": 0.069528,
+        "stoch_gamma_frac": 0.088152,
+        "stoch_len_slope": 0.0
+      }
+    },
+    "birks": null,
+    "rest": "as fit_method_criteria.json: train chunks 0-9, the same events, observables other than the cell spectrum, residuals, seed 3, fixed keys; at most max_nfev chi2 evaluations (non-convergence reported as in MU2i); priors as MU2i's (the deposit refit, MU2e's and MU2f's switches, the Birks constant, the stoch_frac file and the MU2h settings file)"
+  },
+  "tests": {
+    "unit": "the declaration differs from MU2l's only in stoch_len_energy, the fifth parameter, the start and the budget; slope 0 gives the pieces without the switch bit for bit; with a slope each shower's pieces have the declared length, within the bounds, their count and energy following and the shower's energy kept; directions, centres and times other than the length unchanged; the full test suite passes",
+    "electron_L1": "as MU2l's, both floats; compared with MU2l, MU2m and MU2o",
+    "electron_L2": "as MU2l's electron level 2 with this refit, both floats",
+    "muon_L1": "as MU2l's muon level 1 with this refit, both floats",
+    "muon_L2": "as MU2l's muon level 2 with this refit, both floats",
+    "hot_hit_split": "d1_hot_hits_diag.py with this refit on train and test, both floats, MU2l's, MU2m's and MU2o's runs alongside",
+    "post_hoc_carried": "d1_hist_moments.py, d1_light_budget_diag.py (train and test), d1_shower_spread_diag.py (train), d1_soft_cells_diag.py (train), and the design check's hot-share objective (classes 0-2 / 2-6 / 6-8 / 8+ GeV) evaluated at MU2p's endpoint, labelled post hoc",
+    "regression_rule": "a histogram unflagged in MU2l and flagged here, in either float, is a regression; flagged in MU2l and unflagged here is reported as recovered"
+  },
+  "known_limit": "one power law in the shower energy for the length only (the tilt, the profile and stoch_dedx stay energy-independent); the length is still capped at 0.95 max_segment (14.25 cm), which a positive slope reaches at high energy (max_segment sets the geometry windows and is not changed)",
+  "expectation_stated_in_advance": "The fit converges within its budget with stoch_len_slope away from 0 and its chi2 at least 25 below its start (MU2l's model); the other fitted parameters are open. On test and on train, in both floats: in the true-energy bins above 6 GeV the hot-hit distribution term moves toward zero from MU2l's, at least as far as MU2m's, and the light per visible MeV rises toward stock's; in the bins below 2 GeV the distribution term stays within 0.005 of MU2l's (the response terms are open); overall the light per visible MeV (light budget, test) rises above MU2l's; the share of visible energy in hits of 50 MeV and above and the saturated hits per event fall toward stock's. Post hoc, the hot shares move toward stock's in both the 0-2 GeV and the 8+ GeV classes. Electron level-1 ncells and level-2 nsig_hits do not get worse than MU2l's; lat_profile, birks_ratio, escint_frac, hit_pe and pe_per_mev_vs_dist are open; the muon flags do not change. Decision: if the distribution term above 8 GeV closes at least half of MU2l's gap on test and train in float64 and there is no regression, MU2p replaces MU2l as parent and the low-energy response deficit is the next question; if the slope stays near 0 or the term moves less than MU2m's, the piece length is not the lever even with an energy dependence, and the energy dependence of the mean shower's lateral profile (its core fraction) is the next study"
+}

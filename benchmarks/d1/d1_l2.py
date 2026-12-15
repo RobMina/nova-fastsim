@@ -252,6 +252,7 @@ def main(argv=None) -> int:
     ref = a.out / "reference" / "D1-L2"
     (ref / "stock").mkdir(parents=True, exist_ok=True)
     (ref / "stock" / "hists.json").write_text(json.dumps(l2_hists(h_te, e_te, rng)))
+    D.save_per_event(ref / "stock" / "per_event.npz", hits=h_te, events=e_te)
     (ref / "reference.json").write_text(json.dumps({"stock_rate_per_slot": None, "mode": "same_events", "split": "test",
                                                     "boundary": "HepEVT electron -> signal cell hits (PE)"}))
     for dt in DTYPES:
@@ -259,6 +260,7 @@ def main(argv=None) -> int:
         sub = a.out / "submission" / "D1-L2" / dt
         sub.mkdir(parents=True, exist_ok=True)
         (sub / "hists.json").write_text(json.dumps(l2_hists(h_d, e_d, rng)))
+        D.save_per_event(sub / "per_event.npz", hits=h_d, events=e_d)
     res = score(a.out / "submission", a.out / "reference")
     (a.out / "scores.json").write_text(json.dumps(res, indent=1, default=float))
     rec = {"criteria_sha256": hashlib.sha256((HERE / "criteria.json").read_bytes()).hexdigest(),

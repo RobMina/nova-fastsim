@@ -1,0 +1,40 @@
+{
+  "comment": "D1 study MU2g, declared 2026-11-30 before its fit ran and before any of its comparisons. Motivation (post-hoc diagnostics on train chunks 0-9 after MU2f, d1_light_budget_diag.py and d1_shower_spread_diag.py, so not blind): detsim's light per true energy is low only for low-energy electrons, because the sampled showers' smooth remainder (the mean shower carrying 1 - stoch_frac of the energy) covers the same few hundred cells at every energy; at low energy most of that haze is in cells below the readout threshold, and the events span far more planes and cells than stock's. The mean shower is the average over showers, so its footprint is the envelope of all of them, not one shower's. Nothing new is modelled; the record carries this file's sha256.",
+  "change": {
+    "model": "on the sampled path every shower's energy goes into the stochastic pieces: stoch_frac is fixed at 1 (a parameter file), so the smooth remainder carries nothing. The expected path is unchanged (it is the mean shower by construction). All MU2f settings stay: the MU2 track settings, stoch_as_shower, quench_own_dedx and the Birks constant",
+    "code": "d1_fit_stochastic.py gains --criteria (default stochastic_criteria.json, whose fits are unchanged) and skips the Birks root find when the criteria file's birks entry is null (with quench_own_dedx the mean shower's shower_dedx is not used). No detector-simulation code changes"
+  },
+  "refit_on_train": {
+    "stochastic": {
+      "params": ["stoch_len", "stoch_theta", "stoch_tmax_sigma"],
+      "fixed": {"stoch_frac": 1.0},
+      "bounds": {"stoch_len": [1.0, 14.0], "stoch_theta": [0.05, 1.5], "stoch_tmax_sigma": [0.0, 2.0]},
+      "start": {"stoch_len": 8.0, "stoch_theta": 0.5, "stoch_tmax_sigma": 0.3},
+      "events": "train chunks 0-9, the same stride subset rule as stochastic_criteria.json (at most 2500 events), float64, seed 3, one draw per event with fixed keys",
+      "observables_residuals_method": "as stochastic_criteria.json (cell spectrum, longitudinal and lateral profiles, escint, depth moments; combined errors; least squares with the jacfwd Jacobian; at most 60 evaluations as before, and non-convergence is reported)",
+      "prior": "MU2d's deposit refit, MU2e's switch (stoch_as_shower), MU2f's switch (quench_own_dedx) and Birks constant, the stoch_frac file"
+    },
+    "threshold": "as stochastic_criteria.json (a stock quantity, unchanged)",
+    "birks": null
+  },
+  "model": {"settings": {"n_stoch": 256}},
+  "fits_on_train": {
+    "stochastic": {
+      "params": ["stoch_len", "stoch_theta", "stoch_tmax_sigma"],
+      "bounds": {"stoch_len": [1.0, 14.0], "stoch_theta": [0.05, 1.5], "stoch_tmax_sigma": [0.0, 2.0]},
+      "start": {"stoch_len": 8.0, "stoch_theta": 0.5, "stoch_tmax_sigma": 0.3}
+    },
+    "birks": null
+  },
+  "known_limit": "n_stoch stays 256: above about 6 GeV a shower needs more pieces than that, and the pieces then carry more than stoch_dedx per cm, which with quench_own_dedx quenches them more than minimum ionisation; the share of test events above that energy is reported",
+  "tests": {
+    "electron_L1": "level 1 of criteria.json (d1_compare.py --sampled, test chunks 10-19) with the MU2f configuration, stoch_frac 1 and the refit, both floats; compared with MU2c before, MU2e and MU2f",
+    "electron_L2": "as MU2f's electron level 2 with stoch_frac 1 and the refit, both floats",
+    "muon_L1": "as MU2f's muon level 1 with stoch_frac 1 and the refit, both floats",
+    "muon_L2": "as MU2f's muon level 2 with stoch_frac 1 and the refit, both floats",
+    "post_hoc_carried": "d1_hist_moments.py on the electron levels; d1_light_budget_diag.py and d1_shower_spread_diag.py on train (and the light budget on test), labelled post hoc",
+    "regression_rule": "a histogram unflagged in MU2f and flagged here, in either float, is a regression; flagged in MU2f and unflagged here is reported as recovered"
+  },
+  "expectation_stated_in_advance": "below 1 GeV the cells with any energy fall several-fold (the haze's few hundred cells go; probably below stock's, whose faint cells come from low-energy photons that detsim does not transport), the planes with energy fall toward stock's, the share of visible energy in signal hits rises toward stock's and the light per true energy below 1 GeV moves most of the way to stock; the equal-weight light per event (sig_pe_frac) moves toward stock and its chi2 falls; nsig_hits moves toward stock. The refit lengthens or widens the pieces somewhat (stoch_theta or stoch_len up) to recover the lateral and longitudinal profiles the haze carried; the lateral profile and the high-energy lateral spread, already too narrow above 2 GeV, get no better and may get worse (lat_profile chi2 may rise); long_profile and ncells may move either way; escint_frac changes little (the smooth part already used the shower inert stopping); birks_ratio changes little (all shower light quenches near minimum ionisation in both); muon level 1 and 2 change little (only the few super-critical secondaries' showers are affected)",
+  "redaction": "2026-12-02: numbers from the stock (collaboration) simulation removed from the text for the public repository; the declarations are unchanged. Runs made before this edit carry the earlier sha256 c448204b6b9a5030a1c9c719971855d5bcfac8a97cac64fcd544900b07a36bbd (that file is kept with the record)."
+}
