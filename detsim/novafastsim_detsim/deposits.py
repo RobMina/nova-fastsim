@@ -299,7 +299,7 @@ def _step(det: Detector, params, tables, p: Particles, key, n=None, step=None, d
         dE = jnp.clip(dE_mean + xi_k * X / b2 * (lam - MOYAL_MEAN), 0.0, T)
         h = lambda u: u * (1.0 + 0.038 * jnp.log(jnp.maximum(u, 1e-6))) ** 2
         dvar = jnp.maximum(h(jnp.maximum(tx0 + x_x0, 1e-6)) - h(jnp.maximum(tx0, 1e-6)), 0.0)
-        th0 = params["track_ms_scale"] * 13.6 / jnp.maximum(beta * p_, 1e-6) * jnp.sqrt(dvar)
+        th0 = params["track_ms_scale"] * 13.6 / jnp.maximum(beta * p_, 1e-6) * _safe_sqrt(dvar)
         th0 = jnp.where(alive, jnp.clip(th0, 0.0, 1.0), 0.0)
         d_new, _ = _unit(d + th0[:, None] * (zms[:, 0:1] * e1 + zms[:, 1:2] * e2))
         fs_ = jnp.where((X > 0) & (dE >= T) & (T > 0), jnp.clip(R / jnp.where(X > 0, X, 1.0), 0.0, 1.0), 1.0)
@@ -585,7 +585,8 @@ def shower_photons(det: Detector, params, p: Particles, prof: Profile, key):
     kmin = s_.shower_photon_kmin
     kmax = jnp.maximum(params["ec"], 1.01 * kmin)
     k = 1.0 / (1.0 / kmin - u[4] * (1.0 / kmin - 1.0 / kmax))
-    budget = jnp.where(prof.use, prof.E * params["stoch_gamma_frac"], 0.0)
+    # the photons come out of the pieces' share, so their budget is capped at it (energy closure for any values)
+    budget = jnp.where(prof.use, prof.E * jnp.minimum(params["stoch_gamma_frac"], params["stoch_frac"]), 0.0)
     before = jnp.cumsum(k, axis=-1) - k
     kk = k * jnp.clip((budget[:, None] - before) / k, 0.0, 1.0)
     t, origin = _profile_points(det, params, p, prof, *u[:4])

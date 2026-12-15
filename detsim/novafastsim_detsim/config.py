@@ -149,7 +149,8 @@ class Geometry:
             if all(len(r) == self.n_cells for r in rows):
                 span_u = sum(r[-1] - r[0] for r in self.cell_u) / self.n_planes / (self.n_cells - 1)
             else:
-                span_u = sum((r[-1][0] - r[0][0]) / (len(r) - 1) for r in rows) / len(rows)
+                wide = [r for r in rows if len(r) > 1]        # a plane with one real cell (or none) has no pitch
+                span_u = sum((r[-1][0] - r[0][0]) / (len(r) - 1) for r in wide) / len(wide)
             boxes = self.region_boxes()
             box = [next((i for i, bx in enumerate(boxes) if bx[4] <= z <= bx[5]), -1) for z in self.plane_z]
             dz = [b - a for a, b in zip(self.plane_z[:-1], self.plane_z[1:])]

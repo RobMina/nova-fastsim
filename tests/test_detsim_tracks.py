@@ -103,6 +103,23 @@ def test_gradient_wrt_track_parameters_at_fixed_key():
     testing.assert_gradient(f, jnp.array([1.0, 1.0, float(base["rho_stop"])]), rel_step=1e-7, rtol=1e-4)
 
 
+
+def test_gradient_wrt_x0_is_finite_when_steps_leave_the_material():
+    # a 1.5 GeV muon crosses the short detector, so its last steps have no material (zero path in X0): the Highland
+    # angle's sqrt must not send a NaN back into x0 through those steps
+    g = ds.Geometry(n_planes=48, n_cells=40)
+    det = ds.Detector(g, replace(ds.Detector(g).settings, track_stoch=True))
+    base = ds.default_params(g)
+    key = jax.random.PRNGKey(2)
+
+    def f(x0):
+        p = ds.to_device(base, "float64")
+        p["x0"] = x0
+        q = reco.readout_charge(sim.sampled_deposits(det, p, muon(1500.0, vtx=(2.0, -3.0, 20.0)), key))
+        return reco.visible_energy(det, p, q)
+
+    assert np.isfinite(float(jax.grad(f)(jnp.asarray(float(base["x0"])))))
+
 def test_float32_draw():
     r = sim.sampled_deposits(DET, params("float32"), muon(400.0, dtype=jnp.float32), jax.random.PRNGKey(1))
     assert r.edep.dtype == jnp.float32

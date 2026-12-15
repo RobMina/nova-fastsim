@@ -75,6 +75,12 @@ def test_spectrum_and_budget():
     assert int(np.asarray(ph2.mask).sum()) < ON.settings.n_shower_photons
 
 
+
+def test_photon_budget_is_capped_at_the_pieces_share():
+    # stoch_gamma_frac above stoch_frac would take more energy than the pieces carry: the budget stops at their share
+    _, e_g = photons(params({"stoch_frac": 0.01, "stoch_gamma_frac": 0.02}))
+    assert float(e_g[0]) == pytest.approx(0.01 * T_KIN, rel=1e-9)
+
 def test_photon_energy_comes_from_the_pieces_and_energy_closes_up_to_escapes():
     f = 0.02
     seg = segs(ON, params({"stoch_gamma_frac": f}))
