@@ -55,12 +55,14 @@ def pieces(on, slope, key=5, dtype="float64"):
     return s, np.asarray(prof.E, np.float64), det, p
 
 
-@pytest.mark.parametrize("dtype", ["float64", "float32"])
-def test_slope_zero_is_the_pieces_without_the_switch(dtype):
+@pytest.mark.parametrize("dtype,rtol", [("float64", 1e-12), ("float32", 1e-6)])
+def test_slope_zero_is_the_pieces_without_the_switch(dtype, rtol):
+    # the switch changes the compiled graph, so XLA may fuse the arithmetic differently: equal to rounding (seen up to
+    # ~1e-13 relative in float64 on one CPU build), with zeros (empty slots) exactly zero
     a, *_ = pieces(False, 0.4, dtype=dtype)
     b, *_ = pieces(True, 0.0, dtype=dtype)
     for x, y in zip(a, b):
-        np.testing.assert_array_equal(np.asarray(x), np.asarray(y))
+        np.testing.assert_allclose(np.asarray(x), np.asarray(y), rtol=rtol, atol=0)
 
 
 @pytest.mark.parametrize("dtype,tol", [("float64", 1e-9), ("float32", 2e-4)])
