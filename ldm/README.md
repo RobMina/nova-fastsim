@@ -18,7 +18,7 @@ python -m novafastsim_ldm check-site --stages gen --card CARD --config FRAME.jso
 python -m novafastsim_ldm generate --trials 1024 --out events.txt
 python -m novafastsim_ldm events-info events.txt
 python -m novafastsim_ldm events-head events.txt --n 10 --out head.txt
-python -m novafastsim_ldm submit --script-out /tmp/job.sh   # dry-run script
+python -m novafastsim_ldm submit --script-out "$TMPDIR"/job.sh   # dry-run script
 python -m novafastsim_ldm ldmgen-status
 python -m novafastsim_ldm ldmgen-info rec.h5          # library API
 python -m novafastsim_ldm ldmgen-export rec.h5 --out events.txt --config frame.json
