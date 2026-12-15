@@ -44,7 +44,8 @@ event quantities         E, θ, Eθ²
 Everything has fixed shapes, so one event is one `jit` call and a batch is `vmap` over a leading axis
 (`expected_batch`, `sampled_batch`). `expected` is deterministic; `sampled` draws around it and its mean is the
 expected response (tested). With `Settings.n_stoch > 0`, `sampled` also draws the showers' deposits
-(`sampled_deposits`, the stochastic tier). Fits use the expected response with a Poisson likelihood (or the hit probability as a
+(`sampled_deposits`, the stochastic tier); with `Settings.track_stoch` it steps the charged tracks and draws their
+secondaries. Every draw uses fixed random keys, so it is differentiable in the parameters. Fits use the expected response with a Poisson likelihood (or the hit probability as a
 detection term) and never differentiate the sampled chain, following the hep-simlib calibration design.
 
 ## Models
@@ -52,9 +53,10 @@ detection term) and never differentiate the sampled chain, following the hep-sim
 | Stage | Model | Differentiable in |
 |---|---|---|
 | Geometry | planes of extruded cells, views alternating; scintillator interior `cell_width × cell_depth`, inert webs and faces; path length = overlap of three parameter intervals. A tabulated detector can have planes with fewer cells (padded with zero-width cells), a cell length per plane (`plane_length`), explicit region boxes of plane material (`regions`, so empty space beside a partial-height section is not taken as wall) and absorber boxes (`absorbers`, e.g. muon-catcher steel) | segment endpoints (piecewise linear: kinks where an endpoint crosses a wall) |
-| Tracks (μ, π, K, p) | straight line; mean CSDA loss from a Bethe + Sternheimer table in scintillator-equivalent column density (`rho_stop` in the region boxes, `rho_abs × stop_abs` in absorber boxes, none elsewhere); no multiple scattering, no hadronic interactions, no radiative loss | vertex, direction, energy, `rho_stop`, `rho_abs`, `stop_abs` |
+| Tracks (μ, π, K, p), expected path | straight line; mean CSDA loss from a Bethe + Sternheimer table in scintillator-equivalent column density (`rho_stop` in the region boxes, `rho_abs × stop_abs` in absorber boxes, none elsewhere); stopping muons add the mean Michel deposit (with `track_stoch`) | vertex, direction, energy, `rho_stop`, `rho_abs`, `stop_abs` |
+| Tracks, sampled path (`Settings.track_stoch`) | stepped every `track_step` cm with `lax.scan`: Moyal (Landau) straggling of each step's loss (`track_xi_scale`), Highland scattering over the accumulated path in radiation lengths (`track_ms_scale`), range straggling from the drawn losses; muons that stop decay at rest (μ⁻ capture with `mu_capture_mix` / `mu_capture_abs`) into a Michel electron. With `subcritical_tracks`, electrons below E_c are stepped tracks (electron range table: Møller collision loss plus radiative loss) instead of showers. With `n_delta` / `n_brem`, heavy tracks emit δ-rays above `delta_tcut` and electron tracks bremsstrahlung photons above `brem_kmin`; secondary electrons are stepped (`secondary_steps`, `secondary_step`) or showered above E_c, photons travel to their first interaction (Klein–Nishina Compton plus pair production on a `photon_steps` grid) and give their energy to one electron. No hadronic interactions | every parameter at fixed random numbers |
 | EM showers (e±, γ) | gamma longitudinal profile, t_max = ln(E/E_c) ∓ 0.5 + `shower_tmax_shift` (Longo–Sestili form); electrons add an on-axis ionisation head of E_c per X0 over the first `head_x0` X0, taken from the shower energy; two-component radial profile of the Grindhammer–Peters form in Molière radii, widths scaled by `lat_core` and `lat_tail` and the core fraction by `lat_pcore`; fixed quadrature (`n_long × 2 n_rad × n_phi` short segments along the axis). The extras are neutral at their defaults (0, 0, 1, 1, 1) | vertex, direction, energy, `x0`, `ec`, `rm`, `shower_b`, `z_eff`, the extras |
-| Stochastic deposit tier (sampled path, `Settings.n_stoch > 0`) | each shower's maximum shifted by `stoch_tmax_sigma` X0 × a standard normal; the fraction `stoch_frac` of its energy in up to `n_stoch` straight charged-track pieces of length `stoch_len` at `stoch_dedx` MeV/cm (the track-length picture of a low-Z shower: cells crossed by tracks, not a thin haze), centred by inverse-CDF draws from the mean profile and tilted from the axis by a Rayleigh angle of scale `stoch_theta`; the rest stays in the mean shower. Pieces quench with their own dE/dx. Every draw conserves energy; the mean of draws follows the expected shower (tested). Off by default: `sampled` then uses the expected deposits | every parameter at fixed random numbers (reparameterised draws) |
+| Stochastic deposit tier (sampled path, `Settings.n_stoch > 0`) | each shower's maximum shifted by `stoch_tmax_sigma` X0 × a standard normal; the fraction `stoch_frac` of its energy in up to `n_stoch` straight charged-track pieces of length `stoch_len` at `stoch_dedx` MeV/cm (the track-length picture of a low-Z shower: cells crossed by tracks, not a thin haze), centred by inverse-CDF draws from the mean profile and tilted from the axis by a Rayleigh angle of scale `stoch_theta`; the rest stays in the mean shower (`stoch_frac` 1 leaves no smooth remainder). The piece count follows the energy; a shower that needs more than `n_stoch` pieces gets hotter pieces instead. Pieces stop and quench as tracks by default, as shower particles with `stoch_as_shower`, or with the shower's inert stopping and their own dE/dx for quenching with `quench_own_dedx`. With `n_shower_photons > 0` the fraction `stoch_gamma_frac` of the shower energy is emitted as transported photons (1/k² from `shower_photon_kmin` to E_c, isotropic, origins drawn from the profile), whose first-interaction electrons are stepped as sub-critical tracks; the pieces carry the rest. Every draw conserves energy; the mean of draws follows the expected shower (tested). Off by default: `sampled` then uses the expected deposits | every parameter at fixed random numbers (reparameterised draws) |
 | Energy sharing | a segment's energy is shared over the materials it crosses (scintillator, inert walls, absorber boxes) in proportion to density × relative stopping power; shower segments scale the inert ratio by `shower_inert_scale` (low-energy shower particles favour a higher-Z inert material). Showers in an absorber keep the plane mixture's X0 and Molière radius (limitation) | `rho_*`, `stop_inert`, `stop_abs`, `shower_inert_scale` |
 | Quenching (scint-fibre-fastsim) | Birks–Chou with `optics.birks_kb`, `optics.birks_kc`; tracks use their own dE/dx, shower segments `shower_dedx` | all three |
 | Fibre (scint-fibre-fastsim) | looped fibre, both ends on one pixel: half the light travels `d`, half `fibre_length − d`; two-exponential attenuation; light-weighted delay. Or a `CellTable` (`params["optics_table"]`): collection and delay vs distance, interpolated | analytic: `optics.*`, along-cell position; table: table values, `optics.yield_per_mev`, position |
@@ -78,8 +80,10 @@ collaboration's geometry, materials or calibration. The private inputs bundle pr
 
 `materials` overrides fields of the scintillator, inert and absorber materials (density g/cm³, `x0` g/cm², `ec` MeV,
 `stopping` MeV cm²/g); `x0`, `ec`, `rm`, `rho_*`, `stop_inert` and `rho_stop` are derived from them and the
-geometry's scintillator fraction, and `params` can still override any of them. A tabulated description
-(`config.load_description`) fills `materials` from its per-material density and radiation length.
+geometry's scintillator fraction, and `params` can still override any of them. A material given as an element
+`composition` gets its minimum-ionisation stopping power from the Bethe formula (`ranges.material_from_composition`,
+`ranges.mip_stopping`). A tabulated description (`config.load_description`) fills `materials` from its per-material
+density and radiation length, and can describe ragged planes, region boxes and absorber boxes (a muon catcher).
 
 `config.load(path)` fails closed on unknown keys. `python -m novafastsim_detsim describe [--config F]` prints the
 resolved description.
@@ -100,19 +104,24 @@ resolved description.
 | Cell optics and APD (FD gradients, sampled vs expected, backend over arrivals) | scint-fibre-fastsim pytest |
 | Cell optics and front-end timing against public NOvA data (Test Beam cell, fibre attenuation curve, a Far Detector cell, ND and FD timing resolution), criteria declared first | scint-fibre-fastsim [`validation/nova_cell`](https://github.com/RobMina/scint-fibre-fastsim/tree/main/validation/nova_cell) and the NOVA-CELL benchmark. Train references pass. Test references fail: the fibre-spool attenuation over-attenuates a 15 m cell, and timing between 30 and 400 PE is too optimistic. The sampler's timing is now fitted to the ND curve, but does not transfer to the FD (see limitations 4 and 8) |
 | Reco: attenuation correction closes on visible energy; θ² within 25 % for a 0.15 rad shower | pytest |
-| Against the stock simulation (per-cell PE, hit counts, shower profiles, calorimetric energy, θ²) | **not done**: needs a hep-simbench workflow on stock ND samples |
-| Accelerator throughput | laptop CPU: ~160 events/s (sampled chain + reco, 18 432 channels, both dtypes); GPU not measured |
+| Stepped tracks, secondaries, shower photons, materials from composition, piece kinds | pytest (energy closure per draw, f32 and f64, gradients at fixed keys) |
+| Against the stock simulation | **in progress**: the D1 benchmark ([`benchmarks/d1`](../benchmarks/d1)) runs the same HEPEVT electrons and single muons through the stock simulation and through detsim on the real ND description, and compares truth deposits per cell (level 1) and cell hits (level 2) on test chunks after fitting on train chunks, in both floats. Each study declares its change, tests and expectations in a criteria file before it runs; stock data and scores stay in a private record. Most level-1 and level-2 histograms still differ from stock beyond the declared criteria. Not yet compared: hadrons, the overlay with beam spills, reconstruction and selection variables |
+| Accelerator throughput | laptop CPU, mean showers on the public caricature: ~160 events/s (sampled chain + reco, 18 432 channels, both dtypes). With the stochastic showers and 768 photon slots on the real ND description, the deposit draw alone runs at about 3 events/s per CPU core (float64) and takes about 12 GB per 25-event batch. GPU not measured |
 
 ## Limitations (in order of what to replace)
 
-1. **Mean showers only.** No shower-to-shower fluctuations; the expected profile is right on average but the
-   sampled readout only fluctuates in the photodetector. Next: a stochastic tier from Geant4-matched kernels
-   (hep-simkernels e± stepping, plus photon processes still to add there) or a recorded hep-simlib component
-   bank, sharing the `Segments` interface. The mean model stays the differentiable surrogate.
-2. **Tracks are straight, mean-loss, non-interacting.** Hadronic interactions of π and p, multiple scattering and
-   δ-rays are absent; muon radiative losses are ignored.
-3. **Single hit per cell.** Pulses from separate times in one cell are merged at the light-weighted time; no
-   pile-up, no noise hits from cells without signal in the expected form, no dead channels beyond `channel_eff`.
+1. **Sampled showers are parametrised, not transported.** The stochastic tier (charged-track pieces drawn from the
+   mean profile, plus transported shower photons) gives shower-to-shower fluctuations and is fitted to the stock
+   simulation on train events, but its cell spectrum, lateral spread and hit-energy distribution do not yet match
+   stock across energies (D1 benchmark). A shower that needs more than `n_stoch` pieces gets hotter pieces. The
+   alternative is still open: Geant4-matched kernels (hep-simkernels e± stepping, with photon processes) or a
+   recorded hep-simlib component bank, sharing the `Segments` interface. The mean model stays the differentiable
+   surrogate.
+2. **No hadronic interactions.** The sampled path steps charged tracks with straggling and scattering and draws
+   muon decay, δ-rays and bremsstrahlung photons, but π and p do not interact, and the expected path keeps straight
+   mean-loss tracks. Muon radiative losses are ignored.
+3. **Single hit per cell, no noise.** Pulses from separate times in one cell are merged at the light-weighted
+   time; no pile-up, no noise hits, no dead channels beyond `channel_eff`.
 4. **Cell optics are analytic, and their defaults are not tuned to NOvA.**
    - The `CellTable` path is in place. The table should come from scint-fibre-fastsim's photon Monte Carlo of the
      NOvA cell (liquid scintillator, PVC walls, looped Y11 fibre). That needs the kernel to model a cell; its
@@ -123,8 +132,9 @@ resolved description.
 5. **Hard cell walls** make the response piecewise linear in segment positions. Gradients are exact almost
    everywhere but rough at the cell scale; an optional wall-smoothing width is a planned knob for optimisation
    problems that need smooth objectives.
-6. **No muon catcher**, no inactive regions, no survey alignment. Per-plane offsets are the next differentiable
-   geometry parameters.
+6. **No survey alignment.** A tabulated description can carry a muon catcher (absorber boxes and its own planes)
+   and region boxes; showers inside an absorber still use the plane mixture's X0 and Molière radius. Per-plane
+   offsets are the next differentiable geometry parameters.
 7. **Reco is a stand-in.** It gives differentiable E and θ² for sensitivity and design studies, not the
    collaboration's reconstruction.
 8. **Sampled hit times follow a Near Detector fit, not a validated front-end model.**

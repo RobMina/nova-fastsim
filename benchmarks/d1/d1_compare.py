@@ -115,6 +115,15 @@ def profile(rows, n):
             "errors": (a.std(0, ddof=1) / np.sqrt(len(a))).tolist()}
 
 
+def save_per_event(path, obs=(), **arrays):
+    """The per-event arrays behind a histogram file (``obs``: one dict per event; ``arrays``: e.g. per-hit rows with
+    their event index), float64 in an .npz next to it, so a run can be rescored later (clustered errors, paired
+    ratios) without simulating again."""
+    out = {k: np.asarray([o[k] for o in obs], np.float64) for k in (obs[0] if len(obs) else ())}
+    out.update({k: np.asarray(v, np.float64) for k, v in arrays.items()})
+    np.savez_compressed(path, **out)
+
+
 def hists_l1(obs):
     h = {k: counts([o[k] for o in obs], *H1[k]) for k in H1}
     h["long_profile"] = profile([o["long_profile"] for o in obs], N_LONG)
@@ -206,6 +215,7 @@ def main(argv=None) -> int:
     ref = a.out / "reference" / "D1-L1"
     (ref / "stock").mkdir(parents=True, exist_ok=True)
     (ref / "stock" / "hists.json").write_text(json.dumps(hists_l1(stock_obs)))
+    save_per_event(ref / "stock" / "per_event.npz", stock_obs)
     (ref / "reference.json").write_text(json.dumps({"stock_rate_per_slot": None, "mode": "same_events",
                                                     "boundary": "HepEVT electron -> per-cell scintillator deposits",
                                                     "split": a.split}))
@@ -214,6 +224,7 @@ def main(argv=None) -> int:
         sub = a.out / "submission" / "D1-L1" / dt
         sub.mkdir(parents=True, exist_ok=True)
         (sub / "hists.json").write_text(json.dumps(hists_l1(obs)))
+        save_per_event(sub / "per_event.npz", obs)
     res = score(a.out / "submission", a.out / "reference")
     (a.out / "scores.json").write_text(json.dumps(res, indent=1, default=float))
     rec = {"criteria_sha256": hashlib.sha256((HERE / "criteria.json").read_bytes()).hexdigest(),

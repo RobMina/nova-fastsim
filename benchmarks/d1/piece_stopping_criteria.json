@@ -1,0 +1,25 @@
+{
+  "comment": "D1 study MU2e, declared 2026-11-29 before the change existed and before any of its fits or comparisons. Motivation (studies MU2c and MU2d, so not blind): with the composition-derived stopping powers and the refitted deposit and stochastic tiers, the electron level-1 escint_frac did not recover at all, birks_ratio recovered part of its loss, and the electron level-2 pe_per_mev_vs_dist became flagged (numbers in the private records). The stochastic pieces carry most of a shower's energy but split it between scintillator and inert wall with the minimum-ionisation ratio and quench with their own dE/dx, while the mean shower uses the fitted shower_inert_scale and shower_dedx; the deposit fit and the Birks root find therefore cannot act on most of the shower energy. Nothing new is fitted; the record carries this file's sha256.",
+  "change": {
+    "switch": "Settings.stoch_as_shower (default false: nothing changes, bit for bit)",
+    "model": "with the switch on, the stochastic pieces are kind SHOWER instead of TRACK: in sim.accumulate they use the shower inert stopping (stop_inert x shower_inert_scale) and quench with shower_dedx, like the mean shower. Their geometry, energy and count are unchanged. Sub-critical electron tracks, Michel tracks, delta rays and photon electrons stay kind TRACK",
+    "reading": "the pieces stand for the shower's charged particles, whose low-energy part is what shower_inert_scale (TiO2-loaded PVC) and shower_dedx (quenching above minimum ionisation) describe; with the switch on, the fitted shower values apply to all of a shower's energy instead of the smooth remainder only"
+  },
+  "refit_on_train": {
+    "inputs": "the private ND description with compositions; train chunks 0-9 only",
+    "deposit": "not refitted: the expected path has no pieces, so MU2d's deposit refit (runs/refit_after_stopping/fit_deposits.json) is used as it is",
+    "stochastic": "d1_fit_stochastic.py exactly as stochastic_criteria.json (threshold, stochastic, birks; seed 3, n_stoch 256, same start and bounds), from MU2d's deposit refit, with a settings file that turns the switch on (listed with its sha256 among the fit's prior fits)",
+    "held_fixed": "the front-end fits, as in MU2c and MU2d (they are fitted on stock's own deposits and do not depend on detsim's deposit model)"
+  },
+  "tests": {
+    "unit": "switch off: sampled deposits and response bit-identical to the current code; switch on: pieces are kind SHOWER, energy closes per draw, the scintillator share follows shower_inert_scale, the visible energy follows shower_dedx, gradients finite, float32 and float64",
+    "electron_L1": "level 1 of criteria.json (d1_compare.py --sampled, test chunks 10-19) with the MU2 settings, the switch on and the refitted stochastic tier, both floats; compared with MU2c before, MU2c after and MU2d",
+    "electron_L2": "as MU2d's electron level 2 with the switch on and the refit, both floats",
+    "muon_L1": "as MU2d's muon level 1 with the switch on and the refit, both floats",
+    "muon_L2": "as MU2d's muon level 2 with the switch on and the refit, both floats",
+    "fit_report": "the refitted stochastic values against MU2d's, each chi2 part against MU2d's (in the private fit records)",
+    "regression_rule": "a histogram unflagged in MU2d and flagged here, in either float, is a regression; a histogram flagged in MU2d and unflagged here is reported as recovered"
+  },
+  "expectation_stated_in_advance": "the stochastic fit's escint term falls below MU2d's; the Birks root find moves shower_dedx down (one dE/dx for all shower light with the same mean quenching as the old mixture of the pieces' and the smooth part's dE/dx); the electron escint_frac chi2 falls back toward its pre-MU2c value; birks_ratio falls below MU2d's (whether below the pre-MU2c value is open: one quenching dE/dx for all shower light may narrow the event-to-event spread); pe_per_mev_vs_dist moves back toward MU2c's value and whether it unflags is open; lat_profile, long_profile and ncells barely move (the deposits' positions are unchanged); the muon results stay within the run-to-run size of MU2d (only super-critical secondaries' showers have pieces)",
+  "redaction": "2026-12-02: numbers from the stock (collaboration) simulation removed from the text for the public repository; the declarations are unchanged. Runs made before this edit carry the earlier sha256 0bdb8101b697792d010d83acfc745a12af681910069066b5bc146360c7c65098 (that file is kept with the record)."
+}

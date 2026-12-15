@@ -1,0 +1,19 @@
+{
+  "comment": "D1 study MU2d, declared 2026-11-28 before any of its fits ran and before any of its comparisons. Motivation (study MU2c, material_stopping_criteria.json, UVA job 23454713, so not blind): with the composition-derived stopping powers no flag changed, but on the electron test chunks the level-1 birks_ratio and escint_frac agreed markedly worse with stock (numbers in the private MU2c record). The electron deposit and stochastic fits were made with the textbook stopping values and absorbed them (the deposit fit constrains shower_inert_scale x stop_inert, the Birks root find matches the train EdepBirks / Edep with the old piece dE/dx). This study refits them, unchanged in every other respect, with the composition-derived values. Nothing new is fitted and no model changes. The record carries this file's sha256.",
+  "refit_on_train": {
+    "inputs": "the private ND description with compositions (the same file MU2c's 'after' runs used); train chunks 0-9 only",
+    "deposit": "d1_fit_deposits.py exactly as deposit_fit_criteria.json (start point, bounds, events, observables, residuals, settings); only the description differs",
+    "stochastic": "d1_fit_stochastic.py exactly as stochastic_criteria.json (threshold, stochastic, birks; seed 3, n_stoch 256), starting from the refitted deposit parameters",
+    "held_fixed": "the front-end fits (saturation and crosstalk of the chain, round 2; frontend_replay_b and joint_light yields). They constrain the readout on quiet-board hits; holding them fixed is a stated choice, and level 2 runs with --no-optics-fit as in MU2c, so any change of the light yield the new deposits would want shows up in hit_pe and pe_per_mev_vs_dist rather than being refitted"
+  },
+  "tests": {
+    "electron_L1": "level 1 of criteria.json (d1_compare.py --sampled, test chunks 10-19) with the MU2 settings and the refitted deposit and stochastic parameters, both floats; compared with MU2c's electron level 1 before (textbook stopping, old fits) and after (composition stopping, old fits)",
+    "electron_L2": "as MU2c's electron level 2 with the refitted parameters, both floats; compared with MU2c and the amended MU2 run",
+    "muon_L1": "as MU2c's muon level 1 with the refitted parameters, both floats; compared with MU2c",
+    "muon_L2": "as MU2c's muon level 2 with the refitted parameters, both floats; compared with MU2c",
+    "fit_report": "the refitted values and their errors against the old fits, and each fit's chi2 against the old fit's chi2 (in the private fit records)",
+    "regression_rule": "a histogram that is unflagged in MU2c and flagged here, in either float, is reported as a regression"
+  },
+  "expectation_stated_in_advance": "shower_inert_scale rises by about the ratio of the old to the new stop_inert (keeping the product shower_inert_scale x stop_inert near its old fitted value); the other deposit parameters move by little; the deposit fit's chi2 stays near the old fit's; the Birks root find lowers shower_dedx a little to compensate the stochastic pieces' higher dE/dx (pieces use the minimum-ionisation inert stopping, which the deposit fit cannot compensate, so the stochastic fit's escint term carries that); the electron birks_ratio and escint_frac return close to their pre-MU2c values but not necessarily all the way; no electron flag changes; the muon results stay within the run-to-run size of MU2c (muon tracks do not use these parameters except for the few super-critical secondaries' showers)",
+  "redaction": "2026-12-02: numbers from the stock (collaboration) simulation and values derived from the collaboration geometry and materials removed from the text for the public repository; the declarations are unchanged. Runs made before this edit carry the earlier sha256 bc40055ad4af031fe74bfbc5660a49736614639e87eb7cdcfed483f05fa5185f (that file is kept with the record)."
+}

@@ -1,0 +1,77 @@
+{
+  "comment": "D1 study MU2k, declared 2026-12-01 before its code change, its fit and any of its comparisons. Motivation (post-hoc diagnostics after MU2j, so not blind): most of MU2j's chi2 is its cell-count term, and most of that sits in cells below about 3 MeV, where the refit detsim makes far fewer cells than stock (the soft halo of cells the model lacks; the shower spread diagnostic shows the same in the count of cells with any deposit). The four stochastic parameters cannot close that gap, so the fit bends the shower core to chase it: the lateral-profile term grew several-fold from the start, and the visible energy in hits above 50 MeV and in saturated readout rose above stock's. The extended top bins of MU2j were too small to hold this back. An energy-weighted spectrum (the next step named in MU2j's declaration) was dropped before any run: a bin's chi2 does not change when its content is scaled, so it would add the count spectrum's information again rather than weight the core. The lower edge (3.16 MeV, log10 0.5) was chosen after looking at MU2j's fitted spectrum, as the energy above which the model's cell count no longer falls far below stock's. The soft-cell gap stays open for a model change; this study does not address it. The record carries the sha256 of the file as run.",
+  "change": {
+    "cell_spectrum": "the fit's cell spectrum runs over log10(MeV) [0.5, 2.5] in 0.1-wide bins (20 bins), its top bin an overflow as in MU2j; cells below the first bin's centre are dropped from it (counted in part between 10^0.45 and 10^0.55 MeV, the same soft binning)",
+    "records": "as MU2j; chi2_parts cell_spectrum_top is the bins above 100 MeV (the last five), as in MU2j",
+    "unchanged": "MU2j's other settings: MU2i's fit method and its settings, the parameters, bounds and start, the MU2h model and settings, the train events, the other observables (the longitudinal and lateral profiles, escint, the depth moments), residuals and their uncertainties, seed 3 and the fixed keys, the priors"
+  },
+  "model": {
+    "settings": {
+      "n_stoch": 256,
+      "n_shower_photons": 96,
+      "shower_photon_kmin": 0.2,
+      "secondary_steps": 24,
+      "secondary_step": 2.0,
+      "photon_steps": 96,
+      "photon_step": 2.5
+    }
+  },
+  "fits_on_train": {
+    "stochastic": {
+      "method": "nelder-mead",
+      "initial_step": 0.1,
+      "max_nfev": 220,
+      "xatol": 0.002,
+      "fatol": 1.0,
+      "cell_spectrum": {
+        "lo": 0.5,
+        "width": 0.1,
+        "bins": 20,
+        "overflow": true
+      },
+      "params": [
+        "stoch_len",
+        "stoch_theta",
+        "stoch_tmax_sigma",
+        "stoch_gamma_frac"
+      ],
+      "bounds": {
+        "stoch_len": [
+          1.0,
+          14.0
+        ],
+        "stoch_theta": [
+          0.05,
+          1.5
+        ],
+        "stoch_tmax_sigma": [
+          0.0,
+          2.0
+        ],
+        "stoch_gamma_frac": [
+          0.0,
+          0.5
+        ]
+      },
+      "start": {
+        "stoch_len": 8.0,
+        "stoch_theta": 0.5,
+        "stoch_tmax_sigma": 0.3,
+        "stoch_gamma_frac": 0.05
+      }
+    },
+    "birks": null,
+    "rest": "as fit_spectrum_criteria.json: train chunks 0-9, the same events, observables other than the cell spectrum, residuals, seed 3, fixed keys; at most max_nfev chi2 evaluations (non-convergence reported as in MU2i); priors as MU2j's"
+  },
+  "tests": {
+    "unit": "the cell spectrum over [0.5, 2.5] with overflow counts every cell above its first bin's centre once and equals MU2j's spectrum bin for bin over the same range (MU2j's bins 15 to 34); the bins above 100 MeV are the record's cell_spectrum_top in both studies; numpy and jax spectra agree; the declaration differs from MU2j's only in the cell spectrum",
+    "electron_L1": "level 1 of criteria.json (d1_compare.py --sampled, test chunks 10-19) with the MU2h model and this refit, both floats; compared with MU2h, MU2i and MU2j",
+    "electron_L2": "as MU2j's electron level 2 with this refit, both floats",
+    "muon_L1": "as MU2j's muon level 1 with this refit, both floats",
+    "muon_L2": "as MU2j's muon level 2 with this refit, both floats",
+    "post_hoc_carried": "d1_hist_moments.py, d1_light_budget_diag.py (train and test) and d1_shower_spread_diag.py (train), labelled post hoc",
+    "regression_rule": "a histogram unflagged in MU2j and flagged here, in either float, is a regression; flagged in MU2j and unflagged here is reported as recovered"
+  },
+  "expectation_stated_in_advance": "with the soft cells out of the fit, the lateral profile becomes its largest term and pulls the shower narrower: the fit converges within its budget, its lateral-profile term at the end is below MU2j's (in its record), and the halo share on train falls from MU2j's without reaching stock's; on test, the share of visible energy in hits above 50 MeV and in saturated hits falls toward stock's and the light per visible MeV rises above MU2j's, back to about MU2h's; pe_per_mev_vs_dist improves on MU2j's chi2/ndf (whether it unflags, as in MU2h, is open); the cost is in the cell counts: electron level-1 ncells and level-2 nsig_hits get worse than MU2j's (both are already flagged); the muon results stay close to MU2j's and their flags do not change. If the light recovers, the soft-cell gap is the next model change; if it does not, the four stochastic parameters cannot set the core and the light at once",
+  "redaction": "2026-12-02, after the run: numbers from the stock (collaboration) simulation and the fit's chi2 values removed from the comment and the expectation for the public repository; the declarations are unchanged. The fit and scores ran with the earlier sha256 59d6529d1323ce9c91f07bf6479c1afcc877a1a5d50773990f8a9df69b7865d8 (that file is kept with the record)."
+}

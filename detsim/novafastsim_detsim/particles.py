@@ -15,6 +15,7 @@ import numpy as np
 # |PDG| -> (mass MeV, model): model 1 = electromagnetic shower, 2 = charged track; others deposit nothing
 MASS = {11: 0.51099895, 22: 0.0, 13: 105.6583755, 211: 139.57039, 321: 493.677, 2212: 938.27208816}
 TRACK_SPECIES = (13, 211, 321, 2212)
+TABLE_SPECIES = TRACK_SPECIES + (11,)   # range tables: the track species, then electrons (Settings.subcritical_tracks)
 
 
 class Particles(NamedTuple):
@@ -47,10 +48,10 @@ def model_of(pdg):
 
 
 def species_index(pdg):
-    """Index into ``TRACK_SPECIES`` (0 for non-tracks)."""
+    """Index into ``TABLE_SPECIES`` (0 for particles without a range table)."""
     a = jnp.abs(pdg)
     idx = jnp.zeros(a.shape, jnp.int32)
-    for i, s in enumerate(TRACK_SPECIES):
+    for i, s in enumerate(TABLE_SPECIES):
         idx = jnp.where(a == s, i, idx)
     return idx
 

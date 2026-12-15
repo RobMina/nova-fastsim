@@ -1,0 +1,37 @@
+{
+  "comment": "D1 study MU2n, declared 2026-12-04 before its run and any of its comparisons. Motivation (MU2m's scores, so not blind): MU2m raised n_stoch from 256 to 1024 and refitted; the hot-hit distribution term above 6 GeV moved toward zero, but the refit moved the piece length, tilt and shower-maximum spread for every event, its chi2 ended above MU2l's, and electron level-1 escint_frac went from just unflagged to flagged in float64. Two things changed for events whose showers never reach 256 pieces: the refit, and the random numbers, because the pieces' uniforms are drawn as one [N, n_stoch] array. MU2n separates the cap from both: Settings.stoch_stream_slots 256 draws the first 256 pieces from MU2l's stream and the others from their own, and MU2l's fitted parameters are kept (no refit). A shower that needs at most 256 pieces is then drawn exactly as in MU2l; only showers above the old cap (about 5 GeV at MU2l's piece length, 13 % of the train events) change. The parent is MU2l (one change: the cap); MU2m is reported alongside. The record carries this file's sha256.",
+  "change": {
+    "n_stoch": "Settings.n_stoch 1024 instead of 256",
+    "stoch_stream_slots": "Settings.stoch_stream_slots 256 (new; 0 = one stream, as every earlier study): with 256 slots or fewer it changes nothing, bit for bit",
+    "unchanged": "MU2l's fitted parameters (its fit_stochastic.json with these two settings), its 768 shower-photon slots and the other MU2h settings, every other fit, the tests"
+  },
+  "model": {
+    "settings": {
+      "n_stoch": 1024,
+      "n_shower_photons": 768,
+      "shower_photon_kmin": 0.2,
+      "secondary_steps": 24,
+      "secondary_step": 2.0,
+      "photon_steps": 96,
+      "photon_step": 2.5,
+      "stoch_stream_slots": 256
+    }
+  },
+  "fits_on_train": {
+    "stochastic": null,
+    "birks": null,
+    "evaluation": "no fit. MU2l's stochastic objective (fit_photons_criteria.json: the same train events, observables, cell spectrum, residuals, seed 3, fixed keys) is evaluated once at MU2l's fitted parameters with these settings, and once with MU2l's settings as a closure check that must reproduce MU2l's final chi2 to 1e-6 relative (fail closed)"
+  },
+  "tests": {
+    "unit": "the declaration differs from MU2l's only in n_stoch and stoch_stream_slots and has no refit; stoch_stream_slots at or above n_stoch changes nothing; below the old cap the first 256 pieces and the cell response (edep, evis, pe, time, adc, p_hit) are bitwise MU2l's and the extra pieces are empty; above it the pieces stay at stoch_dedx with the same 256 positions first, energy conserved",
+    "electron_L1": "as MU2l's, both floats; compared with MU2l and MU2m",
+    "electron_L2": "as MU2l's electron level 2, both floats",
+    "muon_L1": "as MU2l's muon level 1, both floats",
+    "muon_L2": "as MU2l's muon level 2, both floats",
+    "hot_hit_split": "d1_hot_hits_diag.py on train and test, both floats, MU2l's and MU2m's runs alongside",
+    "post_hoc_carried": "d1_hist_moments.py, d1_light_budget_diag.py (train and test), d1_shower_spread_diag.py (train) and d1_soft_cells_diag.py (train), labelled post hoc",
+    "regression_rule": "a histogram unflagged in MU2l and flagged here, in either float, is a regression; flagged in MU2l and unflagged here is reported as recovered"
+  },
+  "known_limit": "the gain is limited to what the cap explains: MU2l's piece length and tilt stay fixed, so any part of MU2m's high-energy change that came from its refit is not reproduced here",
+  "expectation_stated_in_advance": "Identity (fail closed): the closure evaluation reproduces MU2l's final chi2; in the hot-hit split the true-energy bins below 5 GeV equal MU2l's on train and test (relative 1e-9 in float64, 1e-5 in float32), as does the light budget's 0-500 MeV entry; the muon level-1 and level-2 chi2 values equal MU2l's to the same tolerances (no muon shower reaches 256 pieces). The objective at MU2l's parameters with 1024 pieces is open and reported against MU2l's and MU2m's final values; below MU2m's would mean MU2m's refit ended in a worse place. On test and train, both floats: above 6 GeV the distribution term moves toward zero from MU2l's and the light per visible MeV rises toward stock's; overall the light per visible MeV (light budget, test) rises above MU2l's; the share of visible energy in hits of 50 MeV and above falls toward stock's. Electron level-1 ncells and level-2 nsig_hits do not get worse than MU2l's; escint_frac, birks_ratio, hit_pe and the other electron histograms move only through the events above the old cap and are open. Decision: if the distribution term above 8 GeV moves at least as far as MU2m's (within 0.002), the cap is the cause and MU2n replaces MU2l as parent unless it regresses; if it moves clearly less, MU2m's refit (longer, more tilted pieces) did the rest and the pieces' tilt and lateral spread are the next study; in both cases the low-energy response deficit stays open"
+}

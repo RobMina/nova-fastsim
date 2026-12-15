@@ -77,14 +77,18 @@ def accumulate(det: Detector, params, seg: deposits.Segments) -> Response:
     l_scint = jnp.sum(pc.length, axis=-1)
     l_inert = jnp.maximum(pc.len_box - l_scint, 0.0)
     rs = params["rho_scint"]
-    ri = params["rho_inert"] * params["stop_inert"] * jnp.where(seg.kind == deposits.SHOWER,
+    ri = params["rho_inert"] * params["stop_inert"] * jnp.where(seg.kind != deposits.TRACK,
                                                                params["shower_inert_scale"], 1.0)
     ra = params["rho_abs"] * params["stop_abs"]
     denom = rs * l_scint + ri * l_inert + ra * pc.len_abs
     has = (denom > 0) & seg.mask
     e_unit = jnp.where(has, seg.edep / jnp.where(has, denom, 1.0), 0.0)        # MeV per scint-equivalent g/cm^2
     e_piece = e_unit[:, None] * rs * pc.length
-    dedx = jnp.where(seg.kind == deposits.SHOWER, params["shower_dedx"], e_unit * rs)          # MeV / cm
+    if det.settings.quench_own_dedx:       # MU2f: the mean shower quenches at the scintillator's minimum ionisation
+        sh_dedx = rs * params["stoch_dedx"] / params["rho_stop"]
+    else:
+        sh_dedx = params["shower_dedx"]
+    dedx = jnp.where(seg.kind == deposits.SHOWER, sh_dedx, e_unit * rs)          # MeV / cm; tracks and pieces: own
     opt, ap = config.optics(params), config.apd(params)
     photons, delay = cell_light(e_piece, jnp.broadcast_to(dedx[:, None] / 10.0, e_piece.shape), pc.distance * 10.0,
                                 g.cell(), opt, params.get("optics_table"))
@@ -126,8 +130,8 @@ def expected(det: Detector, params, particles: Particles) -> Response:
 def sampled_deposits(det: Detector, params, particles: Particles, key) -> Response:
     """The response of one draw of the stochastic deposit tier (``Settings.n_stoch > 0``): per-cell deposits and
     expected light of sampled showers, before the readout is sampled."""
-    if det.settings.n_stoch <= 0:
-        raise ValueError("sampled_deposits needs Settings.n_stoch > 0")
+    if det.settings.n_stoch <= 0 and not det.settings.track_stoch:
+        raise ValueError("sampled_deposits needs Settings.n_stoch > 0 or Settings.track_stoch")
     seg = deposits.sampled_from_particles(det, params, tables(particles.vertex.dtype), particles, key)
     return accumulate(det, params, seg)
 
@@ -136,7 +140,7 @@ def sampled_deposits(det: Detector, params, particles: Particles, key) -> Respon
 def sampled(det: Detector, params, particles: Particles, key) -> tuple[Response, Hits]:
     """A response and one sampled readout of one event. With ``Settings.n_stoch == 0`` the response is the expected
     one; otherwise it is one draw of the stochastic deposit tier (:func:`sampled_deposits`)."""
-    if det.settings.n_stoch > 0:
+    if det.settings.n_stoch > 0 or det.settings.track_stoch:
         key, k_dep = jax.random.split(key)
         r = sampled_deposits(det, params, particles, k_dep)
     else:
