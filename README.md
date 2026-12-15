@@ -21,14 +21,14 @@ verify but does not contain (see [`setup/README.md`](setup/README.md)).
 | `ldm/` thin orchestration | **phase 2+**: `novafastsim_ldm` → bdnmc-nova; [`ldmgen`](https://github.com/RobMina/ldmgen) library bridge (`[ldmgen]` extra); `check-site` + cuboid-override gate |
 | `core/` inputs | `python -m novafastsim.inputs` `validate` / `check` for private-inputs manifests |
 | `calib/` | scaffolding: `novafastsim_calib` bank layout + optional fibre probe |
-| `detsim/` on-device detector simulation | **v0**: `novafastsim_detsim` — mean track + EM-shower deposits, plane/cell geometry, reco E and θ², calibration fits through hep-simlib; cell optics and APD/DCS readout from [scint-fibre-fastsim](https://github.com/RobMina/scint-fibre-fastsim) (expected + sampled); f32/f64; autodiff checked against finite differences ([`docs/detsim.md`](docs/detsim.md)) |
+| `detsim/` on-device detector simulation | `novafastsim_detsim` — mean track + EM-shower deposits (expected path); stochastic showers (charged-track pieces and transported shower photons) and stepped charged tracks with straggling, scattering, muon decay at rest, δ-rays and bremsstrahlung (sampled path); tabulated detector descriptions with ragged planes, region and absorber boxes (muon catcher) and materials from their composition; cell optics, ADC saturation and front-end-board crosstalk from [scint-fibre-fastsim](https://github.com/RobMina/scint-fibre-fastsim); reco E and θ²; calibration fits through hep-simlib; f32/f64; autodiff checked against finite differences. No hadronic interactions, noise hits or pile-up ([`docs/detsim.md`](docs/detsim.md)) |
 | `beamline/` | package stub |
 | `examples/` | CLI, site smoke and two-stage docs; generic cuboid reference card |
 | `ldm/` HEPEVT helpers | `events-info` / `events-head` (validate the HEPEVT text handed to detector simulation) |
 | `benchmarks/hepsimbench_nd.py` | hep-simbench stub (`novafastsim[bench]`) |
 | `container/nova-fastsim-jax.def` | stub (JAX host image; no SIF build yet) |
 | Private inputs bundle | schema checker + role-based defaults; stub release only (identity frame, needs `NOVA_FASTSIM_ALLOW_STUB=1`) |
-| Validation against the stock simulation | next: hep-simbench workflow on stock ND samples |
+| Validation against the stock simulation | **in progress**: [`benchmarks/d1`](benchmarks/d1), electron and single-muon arms at the deposit and cell-hit levels, one declared study per change (criteria public, stock data and scores private); most histograms still differ from stock. Not started: hadrons, the beam-spill overlay, reconstruction-level comparisons, GPU throughput |
 
 ## Layout
 

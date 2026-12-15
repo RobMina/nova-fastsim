@@ -142,9 +142,24 @@ class Geometry:
     def scint_fraction(self) -> float:
         """Scintillator volume fraction of the active region."""
         if self.tabulated:
-            mean_w = sum(sum(r) for r in self.cell_w) / (self.n_planes * self.n_cells)
-            span_u = sum(r[-1] - r[0] for r in self.cell_u) / self.n_planes / (self.n_cells - 1)
-            span_z = (self.plane_z[-1] - self.plane_z[0]) / (self.n_planes - 1)
+            # real cells only (ragged planes are padded with zero-width cells), and only the spacings between planes of
+            # the same mixture region box (a muon catcher's planes, each its own box, are apart by steel or air gaps)
+            rows = [[(u, w) for u, w in zip(ru, rw) if w > 0] for ru, rw in zip(self.cell_u, self.cell_w)]
+            mean_w = sum(sum(w for _, w in r) for r in rows) / sum(len(r) for r in rows)
+            if all(len(r) == self.n_cells for r in rows):
+                span_u = sum(r[-1] - r[0] for r in self.cell_u) / self.n_planes / (self.n_cells - 1)
+            else:
+                span_u = sum((r[-1][0] - r[0][0]) / (len(r) - 1) for r in rows) / len(rows)
+            boxes = self.region_boxes()
+            box = [next((i for i, bx in enumerate(boxes) if bx[4] <= z <= bx[5]), -1) for z in self.plane_z]
+            dz = [b - a for a, b in zip(self.plane_z[:-1], self.plane_z[1:])]
+            keep = [x for x, i, j in zip(dz, box[:-1], box[1:]) if i == j and i >= 0]
+            if not keep:
+                keep = [sorted(dz)[len(dz) // 2]]
+            if len(keep) == len(dz):
+                span_z = (self.plane_z[-1] - self.plane_z[0]) / (self.n_planes - 1)
+            else:
+                span_z = sum(keep) / len(keep)
             return mean_w * self.cell_depth / (span_u * span_z)
         return self.cell_width * self.cell_depth / (self.cell_pitch * self.plane_pitch)
 
@@ -166,8 +181,29 @@ class Settings:
     n_rad: int = 3            # radial quadrature nodes per lateral component (core, tail)
     n_phi: int = 6            # azimuthal nodes
     n_stoch: int = 0          # stochastic tier: charged-track pieces per shower in sampled events (0 = off)
+    stoch_stream_slots: int = 0  # pieces drawn from the original random stream, the rest from their own (0 = all; MU2n)
+    stoch_iso: bool = False   # the fraction stoch_iso_frac of the pieces has isotropic directions (MU2o)
+    stoch_len_energy: bool = False  # piece length stoch_len * (E / 1 GeV) ** stoch_len_slope, E the shower's (MU2p)
+    lat_pcore_hinge: float = 0.0  # MeV; > 0: core fraction x (max(E, hinge) / hinge) ** lat_pcore_slope (MU2q)
+    stoch_theta_hinge: float = 0.0  # MeV; > 0: piece tilt x (max(E, hinge) / hinge) ** stoch_theta_slope (MU2r)
+    stoch_as_shower: bool = False  # pieces stop and quench as shower particles (shower_inert_scale, shower_dedx)
+    quench_own_dedx: bool = False  # pieces quench with their own dE/dx, the mean shower at minimum ionisation (MU2f)
+    n_shower_photons: int = 0  # sampled showers: transported photon slots per shower (0 = off; study MU2h)
+    shower_photon_kmin: float = 0.2  # MeV: lower end of the shower photons' 1/k^2 spectrum (upper end E_c)
     n_track: int = 256        # track segments per charged track
+    track_stoch: bool = False  # sampled path: stepped tracks (straggling, scattering, muon decay at rest)
     track_step: float = 5.0   # cm per track segment
+    subcritical_tracks: bool = False  # electrons and positrons below the critical energy are tracks, not showers
+    shower_containment: float = 0.0  # cut the longitudinal profile at this tail fraction and renormalise (0 = off)
+    shower_r_cap: float = 0.0  # Moliere radii: cap on the radius of every shower node and stochastic piece (0 = off)
+    n_delta: int = 0          # sampled path: delta-ray slots per heavy charged track (0 = off)
+    delta_tcut: float = 10.0  # MeV: delta rays above this are electrons of their own, below it stay on the track
+    n_brem: int = 0           # sampled path: bremsstrahlung photon slots per electron track (0 = off)
+    brem_kmin: float = 1.0    # MeV: photons above this leave the track, below it stay on the track
+    secondary_steps: int = 0  # steps of secondary electrons (Michel, delta rays, photon electrons; 0 = n_track)
+    secondary_step: float = 2.0  # cm per secondary-electron step (with secondary_steps > 0)
+    photon_steps: int = 96    # points of a photon's path grid
+    photon_step: float = 2.5  # cm between photon path points
     max_segment: float = 15.0  # cm; sets the plane and cell windows of the geometry
     apd_group: int = 0        # cells per plane that share an APD / front-end board (crosstalk groups; 0 = none)
     n_samples: int = 8        # readout samples after the hit
@@ -231,6 +267,7 @@ def derived_params(geometry: Geometry = Geometry(), scint: Material = SCINTILLAT
         rho_stop=ms + mi * stop_inert,
         rho_abs=absorber.density,                       # absorber boxes (e.g. muon-catcher steel)
         stop_abs=absorber.stopping / scint.stopping,    # absorber stopping relative to scintillator, per g/cm^2
+        x0_abs=absorber.x0 / absorber.density,          # cm, absorber radiation length
         x0=x0,
         ec=ec,
         rm=21.2052 * x0 / ec,
@@ -255,7 +292,16 @@ def default_params(geometry: Geometry = Geometry(), scint: Material = SCINTILLAT
         stoch_len=8.0,        # cm, length of a piece
         stoch_dedx=p["rho_stop"] * scint.stopping,  # MeV/cm of a piece (minimum ionisation in the mixture)
         stoch_theta=0.5,      # rad, Rayleigh scale of a piece's tilt from the shower axis
+        stoch_iso_frac=0.0,   # fraction of pieces with isotropic directions (Settings.stoch_iso, study MU2o)
+        stoch_len_slope=0.0,  # power of the shower energy in the piece length (Settings.stoch_len_energy, study MU2p)
+        lat_pcore_slope=0.0,  # power of the shower energy above Settings.lat_pcore_hinge in the core fraction (MU2q)
+        stoch_theta_slope=0.0,  # power of the shower energy above Settings.stoch_theta_hinge in the tilt (MU2r)
         stoch_tmax_sigma=0.0,  # X0, standard deviation of each shower's maximum
+        stoch_gamma_frac=0.0,  # shower energy fraction emitted as transported photons (Settings.n_shower_photons)
+        track_xi_scale=1.0,   # stepped tracks: scale of the Landau width xi (straggling)
+        track_ms_scale=1.0,   # stepped tracks: scale of the Highland scattering angle
+        mu_capture_mix=0.077,  # mu- nuclear capture probability at rest in the plane mixture (carbon-like)
+        mu_capture_abs=0.91,  # mu- capture probability at rest in the absorber (iron)
         reco_scale=1.0,       # visible-to-true energy scale of reco.energy
     )
     p.update({f"optics.{k}": float(v) for k, v in NOVA_CELL_OPTICS._asdict().items()})
@@ -374,6 +420,11 @@ def tables_from_description(desc: dict) -> dict:
         materials[key] = {"density": float(m["density_g_cm3"])}
         if "radlen_cm" in m:
             materials[key]["x0"] = float(m["radlen_cm"]) * float(m["density_g_cm3"])
+        if "composition" in m:                       # minimum-ionisation stopping power from the element composition
+            from .ranges import material_from_composition, mip_stopping
+            c = m["composition"]
+            materials[key]["stopping"] = mip_stopping(
+                material_from_composition(c["fractions"], c["elements"], float(m["density_g_cm3"])))
     return {"geometry": geom, "materials": materials}
 
 
