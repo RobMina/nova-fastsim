@@ -8,13 +8,14 @@ version = "0.0.2"
 description = "NOvA ND JAX fast-simulation core: experiment profile, dtype, site helpers, inputs manifest"
 license = {text = "Apache-2.0"}
 requires-python = ">=3.10"
-dependencies = ["numpy"]
+# hep-simlib (NumPy only): the inputs manifest is hepsimlib.library.inputs with the NOvA rules on top
+dependencies = ["numpy", "hep-simlib @ git+https://github.com/RobMina/hep-simlib.git@18cd80e326313633ac9a800b5ad324dd3a8d276d"]
 
 [project.optional-dependencies]
 jax = ["jax"]
-hepsim = ["hep-simlib @ git+https://github.com/RobMina/hep-simlib.git@b5868350f789f49dfc174110e72d55a40758de67"]
+hepsim = []  # kept so existing 'core[hepsim]' installs resolve; hep-simlib is now a dependency
 # hep-simbench for benchmarks/hepsimbench_nd.py synthetic dry-run
-bench = ["hep-simbench @ git+https://github.com/RobMina/hep-simbench.git@5d3eab140474f29301269df19bebec0cd387a261"]
+bench = ["hep-simbench @ git+https://github.com/RobMina/hep-simbench.git@d4525b270b3e32b2ed013de9a15ef97445ecd9f0"]
 test = ["pytest"]
 
 [tool.setuptools.packages.find]

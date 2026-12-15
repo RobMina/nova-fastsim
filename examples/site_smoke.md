@@ -30,7 +30,7 @@ cp site.env.example site.env   # edit: BDNMC_NOVA_SRC, GEN_IMAGE, HEPEP_*, …
 
 # Private ND frame (never commit). Copy it from the site (location: on-site README)
 # to a local file and point BDNMC_NOVA_CONFIG or --config at it, e.g.
-# /tmp/nova_frame_private.json.
+# $TMPDIR/nova_frame_private.json.
 ```
 
 ## Generate (CPU smoke; gpus=0)
@@ -40,7 +40,7 @@ GPU partitions often queue longer; CPU is enough for a small trial count.
 ```bash
 python -m novafastsim_ldm submit --stages gen --handle nova-fs-smoke-gen \
   --card examples/data/generic_cuboid_pi0_m005.dat \
-  --config /tmp/nova_frame_private.json \
+  --config "$TMPDIR"/nova_frame_private.json \
   --endpoint slurm_ssh --gpus 0 --cores 4 --mem-gb 16 --minutes 30 \
   --trials 1048576 --precision float32 \
   --preamble 'module load apptainer'
@@ -58,11 +58,11 @@ machine; site paths such as `GEN_IMAGE` only required to be set). For a local ru
 ```bash
 python -m novafastsim_ldm check-site --stages gen \
   --card examples/data/generic_cuboid_pi0_m005.dat \
-  --config /tmp/nova_frame_private.json
+  --config "$TMPDIR"/nova_frame_private.json
 
 python -m novafastsim_ldm submit --stages gen --handle dry \
   --card examples/data/generic_cuboid_pi0_m005.dat \
-  --config /tmp/nova_frame_private.json --dry-run
+  --config "$TMPDIR"/nova_frame_private.json --dry-run
 ```
 
 ## Optional: GPU generate
@@ -71,7 +71,7 @@ python -m novafastsim_ldm submit --stages gen --handle dry \
 # set HEPEP_SLURM_GPU_PARTITION (and related) in site.env
 python -m novafastsim_ldm submit --stages gen --handle nova-fs-smoke-gpu \
   --card examples/data/generic_cuboid_pi0_m005.dat \
-  --config /tmp/nova_frame_private.json \
+  --config "$TMPDIR"/nova_frame_private.json \
   --endpoint slurm_ssh --gpus 1 \
   --trials 1048576 --precision float32 \
   --preamble 'module load apptainer'

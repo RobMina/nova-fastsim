@@ -39,7 +39,7 @@ python -m novafastsim_ldm generate --trials 65536 --out events.txt --summary sum
 python -m novafastsim_ldm events-info events.txt
 
 # dry-run: write the embedded two-stage job script (mode 0700; contains private frame)
-python -m novafastsim_ldm submit --script-out /tmp/nova-fastsim-job.sh
+python -m novafastsim_ldm submit --script-out "$TMPDIR"/nova-fastsim-job.sh
 
 # real submit (hep-endpoints site settings: HEPEP_*)
 python -m novafastsim_ldm submit --gpus 1
