@@ -54,9 +54,21 @@ def check(root: Path | str, manifest_path: Path | str) -> list[dict]:
 
 def fetch(root: Path | str, manifest_path: Path | str, source_dir=None, base_url=None, execute=False) -> list[dict]:
     """Copy the missing approved files of the manifest into ``root`` (a dry run unless ``execute``); see
-    ``hepsimlib.library.inputs.fetch``. ``nova-internal`` rows are never fetched."""
-    return _h.fetch(load_manifest(manifest_path), Path(root), source_dir=source_dir, base_url=base_url,
-                    execute=execute)
+    ``hepsimlib.library.inputs.fetch``. ``nova-internal`` rows are never fetched: they are checked in place and a
+    missing one is reported as ``not-approved``, so a mixed manifest neither aborts half-way nor promises them."""
+    man = load_manifest(manifest_path)
+    root = Path(root)
+    approved = [row for row in man["files"] if row["redistribution"] == "approved"]
+    got = iter(_h.fetch({**man, "files": approved}, root, source_dir=source_dir, base_url=base_url,
+                        execute=execute))
+    rows = []
+    for row in man["files"]:
+        if row["redistribution"] == "approved":
+            rows.append(next(got))
+        else:
+            state = file_status(root, row)
+            rows.append({"path": row["path"], "status": "not-approved" if state == "missing" else state})
+    return rows
 
 
 def main(argv=None):
@@ -75,22 +87,21 @@ def main(argv=None):
     g.add_argument("--base-url")
     p.add_argument("--execute", action="store_true")
     args = ap.parse_args(argv)
-    if args.cmd == "validate":
-        man = load_manifest(args.manifest)
-        print(json.dumps({"ok": True, "release": man["release"], "n_files": len(man["files"])}, indent=1))
-        return 0
-    if args.cmd == "check":
-        rows = check(args.root, args.manifest)
-        print(json.dumps(rows, indent=1))
-        return 0 if all(r["status"] == "ok" for r in rows) else 1
     try:
-        rows = fetch(args.root, args.manifest, args.source_dir, args.base_url, args.execute)
-    except ValueError as exc:
+        if args.cmd == "validate":
+            man = load_manifest(args.manifest)
+            print(json.dumps({"ok": True, "release": man["release"], "n_files": len(man["files"])}, indent=1))
+            return 0
+        if args.cmd == "check":
+            rows = check(args.root, args.manifest)
+        else:
+            rows = fetch(args.root, args.manifest, args.source_dir, args.base_url, args.execute)
+    except (ValueError, OSError) as exc:
         print(json.dumps({"error": str(exc)}), file=sys.stderr)
         return 2
     print(json.dumps(rows, indent=1))
-    return 0 if all(r["status"] in ("ok", "fetched", "would-fetch") for r in rows) else 1
-
+    good = ("ok",) if args.cmd == "check" else ("ok", "fetched", "would-fetch")
+    return 0 if all(r["status"] in good for r in rows) else 1
 
 if __name__ == "__main__":
     sys.exit(main())
