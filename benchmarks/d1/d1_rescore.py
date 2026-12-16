@@ -145,7 +145,7 @@ def score_ratio(name, ref_h, cand_h, per_s, per_d):
     out["original"]["flag"] = flag(out["original"])
     out["clustered"] = dict(out["original"])                  # the stored errors are already over events
     var = P.batch_var(zd - zs)
-    use = (var > 0) & (Bs.sum(0) > 0) & (Bd.sum(0) > 0)
+    use = var > 0                    # a bin one arm leaves empty stays in: R = 0 and z = 0 there, as in the original
     D = Rd - Rs
     out["paired"] = finish(float((D[use] ** 2 / var[use]).sum()), int(use.sum()), "paired_events")
     return out
@@ -165,6 +165,8 @@ def rescore_level(run: Path, level: str, stored: dict) -> dict:
     for dt in DTYPES:
         sub = base / "submission" / wf / dt
         if not (sub / "per_event.npz").exists():
+            if (sub / "hists.json").exists():
+                raise SystemExit(f"{level} {dt}: hists.json without per_event.npz, so this dtype cannot be rescored")
             continue
         per_d = dict(np.load(sub / "per_event.npz"))
         hd = load_hists(sub / "hists.json")
@@ -189,9 +191,12 @@ def rescore_level(run: Path, level: str, stored: dict) -> dict:
                 (xs, cs), (xd, cd) = l2_values(per_s, name), l2_values(per_d, name)
                 out[name] = score_counts(name, h, hd[name], xs, cs, xd, cd, len(per_s["events"]))
             want = next((x for x in stored["workflows"][wf][dt]["hists"] if x["hist"] == name), None)
-            got = out[name]["original"]["chi2"]
-            if want is not None and got is not None and not np.isclose(got, want["chi2"], rtol=1e-9, atol=1e-12):
-                raise SystemExit(f"{level} {dt} {name}: rebuilt chi2 {got} differs from the stored {want['chi2']}")
+            if want is None:
+                raise SystemExit(f"{level} {dt} {name}: not in the stored scores, so the rebuild cannot be checked")
+            got, stored_chi2 = out[name]["original"]["chi2"], want["chi2"]
+            if (got is None) != (stored_chi2 is None) or (
+                    got is not None and not np.isclose(got, stored_chi2, rtol=1e-9, atol=1e-12)):
+                raise SystemExit(f"{level} {dt} {name}: rebuilt chi2 {got} differs from the stored {stored_chi2}")
         res[dt] = out
     return res
 
@@ -224,13 +229,19 @@ def flatten(d, prefix=""):
 def jackknife_terms(fn, arms: dict, n_events: int, groups: int) -> dict:
     """fn(**subset arms) -> nested dict; its value on all events and a jackknife error for each numeric leaf.
     ``arms``: name -> (hits, events) on the same events in the same order."""
+    if not 2 <= groups <= n_events:
+        raise SystemExit(f"jackknife groups must be between 2 and the number of events ({n_events}), got {groups}")
     full = flatten(fn(**{k: v for k, v in arms.items()}))
     g = np.arange(n_events) * groups // n_events
     reps = []
     for k in range(groups):
         keep = g != k
         reps.append(flatten(fn(**{a: subset(h, e, keep) for a, (h, e) in arms.items()})))
-    keys = [k for k in full if all(k in r for r in reps)]
+    keys = [k for k in full if np.isfinite(full[k]) and all(k in r and np.isfinite(r[k]) for r in reps)]
+    dropped = [k for k in full if k not in keys]
+    if dropped:
+        print(f"jackknife: dropped {len(dropped)} terms missing or not finite in some replica: "
+              f"{', '.join(dropped[:8])}{' ...' if len(dropped) > 8 else ''}", file=sys.stderr)
     se = P.jackknife_se(np.array([[r[k] for k in keys] for r in reps]))
     return {k: {"value": full[k], "se": float(s)} for k, s in zip(keys, se)}
 

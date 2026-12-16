@@ -48,7 +48,7 @@ def test_rebuilt_level_matches_the_stored_scores_and_pairing_tightens(tmp_path):
     # one entry per event: the clustered variance is the Poisson one
     assert out["escint_frac"]["clustered"]["chi2"] == pytest.approx(out["escint_frac"]["original"]["chi2"], rel=1e-12)
     # the detsim profile is the stock one plus small per-event noise: paired errors see the 0.05 noise, not the spread
-    assert out["long_profile"]["paired"]["chi2ndf"] > 0
+    assert out["long_profile"]["paired"]["chi2"] > out["long_profile"]["original"]["chi2"]
     assert out["long_profile"]["original"]["chi2ndf"] < 1.0
 
 
@@ -106,3 +106,47 @@ def test_jackknife_of_a_mean_is_its_standard_error():
     out = R.jackknife_terms(lambda x: {"mean": float(x[1][:, 0].mean())}, arms, n, 50)
     assert out["mean"]["value"] == pytest.approx(v.mean())
     assert out["mean"]["se"] == pytest.approx(v.std(ddof=1) / np.sqrt(n), rel=0.25)
+
+
+def test_rebuild_refuses_a_histogram_missing_from_the_stored_scores(tmp_path):
+    run = l1_run(tmp_path, np.random.default_rng(6))
+    p = run / "e_l1" / "scores.json"
+    s = json.loads(p.read_text())
+    rows = s["workflows"]["D1-L1"]["float64"]["hists"]
+    s["workflows"]["D1-L1"]["float64"]["hists"] = [r for r in rows if r["hist"] != "long_profile"]
+    p.write_text(json.dumps(s))
+    with pytest.raises(SystemExit, match="not in the stored scores"):
+        R.rescore_level(run, "e_l1", s)
+
+
+def test_rebuild_refuses_a_dtype_with_histograms_but_no_per_event_arrays(tmp_path):
+    run = l1_run(tmp_path, np.random.default_rng(7))
+    (run / "e_l1" / "submission" / "D1-L1" / "float64" / "per_event.npz").unlink()
+    with pytest.raises(SystemExit, match="without per_event.npz"):
+        R.rescore_level(run, "e_l1", json.loads((run / "e_l1" / "scores.json").read_text()))
+
+
+def test_paired_ratio_keeps_a_distance_bin_one_arm_leaves_empty():
+    rng = np.random.default_rng(8)
+    n = 200
+    ev = np.repeat(np.arange(n), 8)
+    dist = rng.uniform(0.0, 399.0, ev.size)
+    hits_s = np.c_[ev, rng.gamma(3.0, 10.0, ev.size), rng.gamma(2.0, 1.0, ev.size), dist]
+    hits_d = hits_s[dist < 380.0].copy()                     # detsim leaves the last distance bin empty
+    hits_d[:, 1] *= np.exp(rng.normal(0.0, 0.05, len(hits_d)))  # and smears the PE, so no bin has zero variance
+    per_s, per_d = {"hits": hits_s, "events": np.zeros((n, 5))}, {"hits": hits_d, "events": np.zeros((n, 5))}
+
+    def stored(h):
+        Rv, err, _ = L2.ratio_profile(h, L2.TEST_BINS, n)
+        return {"edges": L2.TEST_BINS.tolist(), "values": Rv.tolist(), "errors": err.tolist()}
+
+    r = R.score_ratio("pe_per_mev_vs_dist", stored(hits_s), stored(hits_d), per_s, per_d)
+    assert r["paired"]["ndf"] == len(L2.TEST_BINS) - 1      # the empty detsim bin is scored, not dropped
+    assert r["paired"]["flag"]
+
+
+def test_jackknife_refuses_too_few_or_too_many_groups():
+    arms = {"x": (np.c_[np.arange(10), np.ones(10)], np.ones((10, 1)))}
+    for groups in (1, 11):
+        with pytest.raises(SystemExit, match="jackknife groups"):
+            R.jackknife_terms(lambda x: {"m": 1.0}, arms, 10, groups)
