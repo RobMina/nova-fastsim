@@ -8,8 +8,9 @@ per workflow, dtype and histogram the D1 flag rule (chi2/ndf > 2 and p < 1e-3) i
 statistics and each histogram is labelled ``regression`` (unflagged in the parent, flagged in the candidate),
 ``recovered``, ``flagged`` or ``ok``. A level or arm the parent scored and the candidate did not is *lost* and counts
 against the candidate like a regression; one only the candidate scored is *gained*. Both runs must be scored against
-the same stock reference (the D1 test chunks). With ``--fail-on-regression`` the exit code is 1 when anything regressed
-or was lost; unreadable input exits 2. Results are collaboration data: write CMP.json to a private area.
+the same stock reference (the D1 test chunks); a histogram the parent scored and the candidate did not is lost too.
+With ``--fail-on-regression`` the exit code is 1 when anything regressed or was lost; a missing run directory, no
+level scored in both runs, or unreadable input exits 2. Results are collaboration data: write CMP.json to a private area.
 """
 from __future__ import annotations
 
@@ -26,6 +27,9 @@ LEVELS = ("e_l1", "e_l2", "l1", "l2")
 def compare_runs(parent: Path, candidate: Path, levels=LEVELS, chi2ndf: float = C.CHI2NDF, p: float = C.P_MAX) -> dict:
     """Per level: hepsimbench.compare.compare of the two scores.json, or the level's status when one side lacks it.
     Returns {"rule", "levels", "regressions", "recovered", "lost", "gained"}; list entries carry their level."""
+    for run in (parent, candidate):
+        if not Path(run).is_dir():
+            raise ValueError(f"{run}: no such run directory")
     out = {"rule": {"chi2ndf": chi2ndf, "p": p}, "levels": {}, "regressions": [], "recovered": [], "lost": [],
            "gained": []}
     for lv in levels:
@@ -43,6 +47,13 @@ def compare_runs(parent: Path, candidate: Path, levels=LEVELS, chi2ndf: float = 
         for key, src in (("regressions", "regressions"), ("recovered", "recovered"), ("lost", "lost_arms"),
                          ("gained", "gained_arms")):
             out[key] += [{"level": lv, **x} for x in r[src]]
+        for w, by in r["arms"].items():                 # a histogram the parent scored and the candidate did not
+            for dt, arm in by.items():
+                out["lost"] += [{"level": lv, "workflow": w, "dtype": dt, "hist": h["hist"],
+                                 "reason": "histogram not scored"}
+                                for h in arm.get("hists", []) if h["label"] == "only_in_parent"]
+    if not any("arms" in v for v in out["levels"].values()):
+        raise ValueError("no level is scored in both runs: nothing to compare (wrong run directory?)")
     return out
 
 
@@ -63,9 +74,6 @@ def main(argv=None) -> int:
         r = compare_runs(a.parent, a.candidate, a.levels)
     except (OSError, ValueError, KeyError, TypeError) as e:
         print(f"error: {e}", file=sys.stderr)
-        return 2
-    if not r["levels"]:
-        print("error: neither run has a scores.json in the levels asked for", file=sys.stderr)
         return 2
     if a.out:
         a.out.write_text(json.dumps(r, indent=1, allow_nan=False))

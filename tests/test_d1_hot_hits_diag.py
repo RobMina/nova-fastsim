@@ -80,3 +80,18 @@ def test_per_hit_energy_table_and_top_adc_tail():
     m = h[:, hh.ADC] >= hh.ADC_TOP
     assert m.any() and top["hits_per_event"] == pytest.approx(m.sum() / 40)
     assert top["lowest_energy"] <= top["energy_quantiles"]["q25"] <= top["energy_quantiles"]["q90"]
+
+
+def test_the_rescore_jackknife_runs_on_the_new_split():
+    R = pytest.importorskip("d1_rescore")
+    rng = np.random.default_rng(6)
+    st, de = hits(rng), hits(rng, mev_scale=20.0)
+    es = events(np.r_[np.full(30, 300.0), np.full(10, 9500.0)])
+    out = R.jackknife_terms(R.hot_hits_fn, {"stock": (st, es), "detsim": (de, es)}, 40, 10)
+    for k in ("all/ratio", "all/distribution", "all/response", "8000-inf/ratio"):
+        assert k in out and out[k]["se"] > 0
+    full = hh.summarise(st, es, de, es, errors=False)["split"]
+    assert out["all/ratio"]["value"] == pytest.approx(full["all"]["ratio"], rel=1e-12)
+    # the delete-one-group jackknife and hep-simbench's delete-one-event errors agree roughly
+    se_event = hh.summarise(st, es, de, es)["split"]["all"]["ratio_se"]
+    assert 0.3 < out["all/ratio"]["se"] / se_event < 3.0

@@ -66,3 +66,21 @@ def test_no_scores_anywhere_or_a_bad_file_exits_2(tmp_path, capsys):
     write(cand, "e_l1", "D1-L1", {"float64": [row("a", 1.0, 0.5)]})
     assert V.main([str(par), str(cand)]) == 2
     assert "error" in capsys.readouterr().err
+
+
+def test_a_mistyped_parent_or_nothing_in_common_exits_2(tmp_path):
+    cand = tmp_path / "cand"
+    write(cand, "e_l1", "D1-L1", {"float64": [row("a", 1.0, 0.5)]})
+    assert V.main([str(tmp_path / "typo"), str(cand), "--fail-on-regression"]) == 2
+    par = tmp_path / "parent"
+    write(par, "l1", "D1-MU-L1", {"float64": [row("a", 1.0, 0.5)]})   # no level scored in both runs
+    assert V.main([str(par), str(cand), "--fail-on-regression"]) == 2
+
+
+def test_a_histogram_dropped_inside_an_arm_is_lost(tmp_path):
+    par, cand = tmp_path / "parent", tmp_path / "cand"
+    write(par, "e_l1", "D1-L1", {"float64": [row("a", 1.0, 0.5), row("b", 1.0, 0.5)]})
+    write(cand, "e_l1", "D1-L1", {"float64": [row("a", 1.0, 0.5)]})
+    r = V.compare_runs(par, cand)
+    assert [(x["level"], x["dtype"], x["hist"]) for x in r["lost"]] == [("e_l1", "float64", "b")]
+    assert V.main([str(par), str(cand), "--fail-on-regression"]) == 1

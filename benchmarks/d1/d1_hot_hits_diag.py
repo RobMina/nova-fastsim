@@ -100,7 +100,8 @@ def main(argv=None) -> int:
         if not np.allclose(es[:, 1], ed[:, 1], rtol=1e-4):
             raise SystemExit("stock and detsim events are not the same")
         s = summarise(hs, es, hd, ed)
-        if abs(s["split"]["all"]["closure"]) > 1e-9:
+        closure = s["split"]["all"]["closure"]
+        if closure is None or abs(closure) > 1e-9:
             raise SystemExit(f"distribution + response does not close ({dt})")
         res["dtypes"][dt] = s
         per_event.update({f"{dt}_hits": hd, f"{dt}_events": ed})
@@ -113,10 +114,10 @@ def main(argv=None) -> int:
                 print(f"  {k:>14}  {v.get('status')}")
                 continue
             se = {t: v.get(f"{t}_se") for t in ("ratio", "distribution", "response")}
-            print(f"  {k:>14}  R ratio {v['ratio']:.4f} +- {_fmt(se['ratio'])}  distribution "
-                  f"{v['distribution']:+.4f} +- {_fmt(se['distribution'])}  response {v['response']:+.4f} +- "
-                  f"{_fmt(se['response'])}  (unmatched shares {v['ref_share_without_cand']:.4f} / "
-                  f"{v['cand_share_without_ref']:.4f})")
+            print(f"  {k:>14}  R ratio {_fmt(v['ratio'])} +- {_fmt(se['ratio'])}  distribution "
+                  f"{_fmt(v['distribution'])} +- {_fmt(se['distribution'])}  response {_fmt(v['response'])} +- "
+                  f"{_fmt(se['response'])}  (unmatched shares {_fmt(v['ref_share_without_cand'])} / "
+                  f"{_fmt(v['cand_share_without_ref'])})")
     return 0
 
 
