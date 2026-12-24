@@ -30,6 +30,9 @@ read-out channels beyond it, is summed into ``diag_overflow`` and must be 0); ``
 previous behaviour), and starts each batch's device-to-host copy as soon as it is dispatched. ``--device-inputs`` puts
 the whole sample's particle arrays on the device once per dtype and gathers each batch there, so no host-to-device
 copy runs inside a pass.
+The per-event summaries are computed before the compaction, so ``--check-out`` summaries match across fetch modes;
+with ``sparse`` the ``--check-cells`` arrays hold the read-out channels only (0 elsewhere, where ``hits`` keeps
+the sampled charge), so compare cells across fetch modes on the read-out channels.
 """
 from __future__ import annotations
 
