@@ -132,6 +132,8 @@ def test_mu2s_bad_groups_fail_closed(edges, msg):
             fs.configure_spectrum(SPEC, {**HOT_S, "groups_log10_mev": edges})
         with pytest.raises(SystemExit, match="negative"):
             fs.configure_spectrum(SPEC, {**HOT_S, "se_floor": {"abs": -1.0, "rel": 0.0}})
+        with pytest.raises(SystemExit, match="exactly abs and rel"):
+            fs.configure_spectrum(SPEC, {**HOT_S, "se_floor": {"abs": 0.001}})
     finally:
         fs.configure_spectrum(None)
 

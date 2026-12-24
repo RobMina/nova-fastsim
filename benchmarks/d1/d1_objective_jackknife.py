@@ -5,10 +5,12 @@ event-jackknife errors of each endpoint's difference from the reference, and the
 
 Each input is a ``d1_fit_stochastic.py --evaluate`` record of CRITERIA's objective (same criteria sha256, train
 events, seed and chunks) with ``jackknife_groups`` sums; REF is the reference endpoint. The uncertainties are the
-records' own (the objective's, fixed at its start). A group's events are deleted from the stock and the detsim means
-together, so the errors of the differences are paired. CRITERIA's ``stage_a``: ``term`` (a part name) and
-``k_se``. Decision: the term can matter if, for some endpoint, adding it reverses the sign of the difference of the
-other parts from the reference and its own difference exceeds ``k_se`` jackknife errors.
+records' own (the objective's, at its start: they must be the same in every record). A group's events are deleted
+from the stock and the detsim means together, so the errors of the differences are paired (groups of unequal size are
+treated as equal, a small bias when only the last one is short). CRITERIA's ``stage_a``: ``term`` (a part name) and
+``k_se``. "The other parts" are the whole objective (every used bin once; some parts overlap, as the cell spectrum's
+top bins do) minus the term. Decision: the term can matter if, for some endpoint, adding it reverses the sign of the
+other parts' difference from the reference and its own difference exceeds ``k_se`` jackknife errors.
 """
 from __future__ import annotations
 
@@ -24,9 +26,13 @@ def _slices(rec):
     return {k: slice(v[0], v[1]) for k, v in rec["pulls"]["parts"].items()}
 
 
+TOTAL = "_total"
+
+
 def chi2_parts(det_sum, stock_sum, n, se, use, parts):
+    """The chi2 of each part and, under ``TOTAL``, of the whole objective (every used bin once)."""
     r = np.where(use, (det_sum / n - stock_sum / n) / np.where(use, se, 1.0), 0.0)
-    return {k: float(np.sum(r[sl] ** 2)) for k, sl in parts.items()}
+    return {**{k: float(np.sum(r[sl] ** 2)) for k, sl in parts.items()}, TOTAL: float(np.sum(r ** 2))}
 
 
 def load(paths, crit_sha):
@@ -47,6 +53,8 @@ def load(paths, crit_sha):
             raise SystemExit(f"{p}: jackknife groups or objective layout differ from the reference's")
         if not np.allclose(r["groups"]["stock"], ref["groups"]["stock"], rtol=1e-12, atol=0):
             raise SystemExit(f"{p}: stock sums differ from the reference's (not the same events)")
+        if r["use"] != ref["use"] or not np.allclose(r["se"], ref["se"], rtol=1e-12, atol=0):
+            raise SystemExit(f"{p}: uncertainties differ from the reference's (not the objective's own)")
     return recs
 
 
@@ -61,6 +69,8 @@ def analyse(recs):
         se, use = np.asarray(r["se"], float), np.asarray(r["use"], bool)
         full = chi2_parts(D.sum(0), S.sum(0), n.sum(), se, use, parts)
         for k, v in full.items():
+            if k == TOTAL:
+                continue
             if not np.isclose(v, r["chi2_parts"][k]["chi2"], rtol=1e-8, atol=1e-8):
                 raise SystemExit(f"{r['evaluated']}: {k} chi2 {v} from the groups, {r['chi2_parts'][k]['chi2']} recorded")
         loo = [chi2_parts(D.sum(0) - D[g], S.sum(0) - S[g], n.sum() - n[g], se, use, parts) for g in range(len(n))]
@@ -82,10 +92,10 @@ def decide(recs, res, term, k_se):
             return {k: full_or_loo[0][k] - full_or_loo[1][k] for k in full_or_loo[0]}
         d = d_of((x["full"], ref["full"]))
         d_loo = [d_of((a, b)) for a, b in zip(x["loo"], ref["loo"])]
-        d_old = sum(v for k, v in d.items() if k != term)
+        d_old = d[TOTAL] - d[term]                                   # every used bin once
         d_term = d[term]
         se_term = jk_se([dl[term] for dl in d_loo])
-        se_old = jk_se([sum(v for k, v in dl.items() if k != term) for dl in d_loo])
+        se_old = jk_se([dl[TOTAL] - dl[term] for dl in d_loo])
         reverses = d_old != 0 and np.sign(d_old + d_term) != np.sign(d_old)
         rows.append({"endpoint": r["evaluated"], "delta_parts": d,
                      "delta_parts_se": {k: jk_se([dl[k] for dl in d_loo]) for k in d},

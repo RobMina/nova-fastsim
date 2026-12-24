@@ -27,7 +27,9 @@ groups (each bin by its lower edge), and ``se_floor`` (``abs``, ``rel``) floors 
 ``fits_on_train.stochastic.jackknife_groups`` consecutive groups of whole batches (stock and detsim, the same events
 and keys at every endpoint), for the paired event jackknife of ``d1_objective_jackknife.py``. The evaluated file is
 applied after ``--params`` (all its parameters and settings), so an endpoint that fitted other parameters (a hinge
-slope) is evaluated as it was fitted.
+slope) is evaluated as it was fitted; every fitted name must be set by one of those files. The uncertainties are the
+objective's own, from ``--criteria``'s model and ``--params`` at its start, so every endpoint is scored with the same
+ones.
 """
 from __future__ import annotations
 
@@ -125,6 +127,8 @@ def configure_spectrum(cfg, hot=None):
             HOT["groups"] = hot_groups(k0, hot["groups_log10_mev"])
         if hot.get("se_floor") is not None:
             fl = hot["se_floor"]
+            if not isinstance(fl, dict) or set(fl) != {"abs", "rel"}:
+                raise SystemExit(f"hot_shares se_floor needs exactly abs and rel: {fl}")
             if float(fl["abs"]) < 0 or float(fl["rel"]) < 0:
                 raise SystemExit(f"hot_shares se_floor must not be negative: {fl}")
             HOT["floor"] = (float(fl["abs"]), float(fl["rel"]))
@@ -473,12 +477,24 @@ def main(argv=None) -> int:
     names = fc["params"]
     configure_spectrum(fc.get("cell_spectrum"), fc.get("hot_shares"))
 
-    det, params = config.load_description(a.description)
-    ev = None if a.evaluate is None else json.loads(a.evaluate.read_text())
-    det, prior = apply_fit(det, params, [*a.params, *([] if ev is None else [a.evaluate])])   # MU2s: the endpoint last
     from dataclasses import replace
-    settings = crit["model"]["settings"] if ev is None else ev["settings"]
-    det = replace(det, settings=replace(det.settings, **settings))
+    det, params = config.load_description(a.description)
+    det, prior = apply_fit(det, params, a.params)
+    det = replace(det, settings=replace(det.settings, **crit["model"]["settings"]))
+    det_start, params_start = det, params           # the objective's model: its uncertainties come from here (a fit's)
+    ev = None if a.evaluate is None else json.loads(a.evaluate.read_text())
+    settings = crit["model"]["settings"]
+    if ev is not None:                              # MU2s: the endpoint as fitted, its fit file applied last
+        det, params = config.load_description(a.description)
+        det, prior = apply_fit(det, params, [*a.params, a.evaluate])
+        settings = ev["settings"]
+        det = replace(det, settings=replace(det.settings, **settings))
+        set_by = {}
+        for r in prior:
+            set_by.update({n: r["file"] for n in r["params"]})
+        missing = [n for n in names if n not in set_by]
+        if missing:
+            raise SystemExit(f"--evaluate: no fit file (--params or the evaluated one) sets {missing}")
     lay = layout(det)
     pe_edges = np.asarray(lay.plane_edges, np.float64)
     view = np.asarray(lay.view)
@@ -517,6 +533,7 @@ def main(argv=None) -> int:
           flush=True)
 
     base = config.to_device(params, jnp.float64)
+    base_start = base if ev is None else config.to_device(params_start, jnp.float64)
     root = jax.random.PRNGKey(a.seed)
     batches = []
     for i in range(0, len(take), a.batch):
@@ -530,24 +547,29 @@ def main(argv=None) -> int:
                   a.gradcheck_batches)
         return 0
 
-    def response(theta, sub, keys, extra=None):
-        p = dict(base)
+    def response(theta, sub, keys, extra=None, det_=None, base_=None):
+        det_, base_ = det if det_ is None else det_, base if base_ is None else base_
+        p = dict(base_)
         for i, n in enumerate(names):
             p[n] = theta[i]
         if extra:
             p.update(extra)
-        return jax.vmap(lambda e, k: sim.sampled_deposits(det, p, e, k))(sub, keys)
+        return jax.vmap(lambda e, k: sim.sampled_deposits(det_, p, e, k))(sub, keys)
 
-    @jax.jit
-    def batch_obs(theta, sub, vp, et, keys):
-        r = response(theta, sub, keys)
-        spec = jax.vmap(spectrum_jnp)(r.edep)
-        o = full_obs(jnp, r.edep, et, vp, view, spec)
-        return o.sum(0), (o * o).sum(0)
+    def make_obs(det_, base_):
+        @jax.jit
+        def obs(theta, sub, vp, et, keys):
+            r = response(theta, sub, keys, det_=det_, base_=base_)
+            spec = jax.vmap(spectrum_jnp)(r.edep)
+            o = full_obs(jnp, r.edep, et, vp, view, spec)
+            return o.sum(0), (o * o).sum(0)
+        return obs
 
+    batch_obs = make_obs(det, base)
+    obs_start = batch_obs if ev is None else make_obs(det_start, base_start)   # --evaluate: every endpoint, one se
     jac_batch = jax.jit(jax.jacfwd(lambda t, *b: batch_obs(t, *b)[0]))
     x0 = np.array([fc["start"][n] for n in names], float)
-    m1, m2 = (np.asarray(sum(x[j] for x in (batch_obs(jnp.asarray(x0), *b) for b in batches))) / len(take)
+    m1, m2 = (np.asarray(sum(x[j] for x in (obs_start(jnp.asarray(x0), *b) for b in batches))) / len(take)
               for j in (0, 1))
     se_d = np.sqrt(np.maximum(m2 - m1 ** 2, 0.0) / (len(take) - 1))
     se = np.sqrt(se_s ** 2 + se_d ** 2)
@@ -586,6 +608,7 @@ def main(argv=None) -> int:
         r = ((f - target) / np.where(use, se, 1.0))[use]
         out = {"criteria_sha256": hashlib.sha256(a.criteria.read_bytes()).hexdigest(), "criteria": a.criteria.name,
                "evaluated": a.evaluate.name, "evaluated_sha256": hashlib.sha256(a.evaluate.read_bytes()).hexdigest(),
+               "param_sources": {n: set_by[n] for n in names},
                "prior_fits": prior, "chunks": a.chunk_ids, "events": int(len(take)), "seed": a.seed,
                "settings": settings, "params": {n: float(v) for n, v in zip(names, theta)},
                "start": {n: float(v) for n, v in zip(names, x0)}, "chi2": float(np.sum(r ** 2)),
