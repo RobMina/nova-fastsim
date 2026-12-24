@@ -1,5 +1,5 @@
 """Speed-ups that must not change results: binary-search cell lookup, per-block plane/cell windows for segments of
-bounded length, and the opt-in segment and lit-channel capacities."""
+bounded length, the opt-in segment and lit-channel capacities, and unrolled stepping scans."""
 
 from dataclasses import replace
 
@@ -202,7 +202,7 @@ def test_scan_unroll_gives_the_same_deposits_and_response(dtype, rtol):
         np.testing.assert_allclose(np.asarray(getattr(r1, f)), b, rtol=100 * rtol, atol=100 * rtol * float(np.abs(b).max()))
 
 
-def test_scan_unroll_keeps_the_gradients_and_refuses_zero():
+def test_scan_unroll_keeps_the_gradients_and_refuses_bad_values():
     p, ev, key = params(jnp.float64), event(jnp.float64), jax.random.PRNGKey(7)
     names = ("track_xi_scale", "track_ms_scale", "rho_stop", "optics.yield_per_mev")
 
@@ -215,6 +215,6 @@ def test_scan_unroll_keeps_the_gradients_and_refuses_zero():
     g0, g1 = jax.grad(f)(theta, MU2), jax.grad(f)(theta, FAT)
     assert np.all(np.isfinite(np.asarray(g0))) and np.any(np.asarray(g0) != 0)
     np.testing.assert_allclose(np.asarray(g1), np.asarray(g0), rtol=1e-9)
-    with pytest.raises(ValueError, match="scan_unroll"):
-        deposits.sampled_from_particles(ds.Detector(GEOM, replace(MU2.settings, scan_unroll=0)), p,
-                                        sim.tables(jnp.float64), ev, key)
+    for bad in (0, -2, True, 4.0):                                       # True would be a full unroll to JAX
+        with pytest.raises(ValueError, match="scan_unroll"):
+            replace(MU2.settings, scan_unroll=bad)

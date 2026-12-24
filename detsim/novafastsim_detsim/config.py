@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import math
+import numbers
 from dataclasses import asdict, dataclass, field, fields, replace
 
 from scintfibrefastsim.backends.nova_apd import NOVA_APD, APDParams, Readout
@@ -214,6 +215,11 @@ class Settings:
     n_samples: int = 8        # readout samples after the hit
     tick: float = 125.0       # ns per readout sample
     dcs_lag: int = 3          # dual-correlated-sampling lag in samples
+
+    def __post_init__(self):
+        k = self.scan_unroll
+        if isinstance(k, bool) or not isinstance(k, numbers.Integral) or k < 1:     # True would mean a full unroll to JAX
+            raise ValueError(f"Settings.scan_unroll must be an integer >= 1, got {k!r}")
 
     def readout(self) -> Readout:
         return Readout(n_samples=self.n_samples, tick=self.tick, dcs_lag=self.dcs_lag)

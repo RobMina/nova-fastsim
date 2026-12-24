@@ -221,8 +221,6 @@ def _step(det: Detector, params, tables, p: Particles, key, n=None, step=None, d
     regions, absorbers = g.region_boxes(), g.absorbers
     n = s_.n_track if n is None else n
     step = s_.track_step if step is None else step
-    if s_.scan_unroll < 1:
-        raise ValueError(f"Settings.scan_unroll must be >= 1, got {s_.scan_unroll}")
     N = p.pdg.shape[0]
     T_tab, R_tab = (jnp.asarray(t, dt) for t in tables)
     ele = jnp.abs(p.pdg) == 11
@@ -355,7 +353,7 @@ def _step(det: Detector, params, tables, p: Particles, key, n=None, step=None, d
     zN = jnp.zeros(N, dt)
     init = (p.vertex, d0, T0, p.time, p.vertex, p.time, jnp.zeros(N, bool), zN, zN, empty(Kd), zN, empty(Kb))
     (pos, d, T, t, stop, t_stop, stop_in_abs, _, _, slot_d, _, slot_b), (P0, P1, dE, t0s, t1s) = jax.lax.scan(
-        body, init, (Zms, Zst), unroll=min(s_.scan_unroll, n))   # unrolled: the same steps, fused across iterations
+        body, init, (Zms, Zst), unroll=max(1, min(s_.scan_unroll, n)))   # unrolled: the same steps, fused across iterations
     tr = lambda a: jnp.moveaxis(a, 0, 1)
     seg = Segments(tr(P0), tr(P1), jnp.where(use[:, None], tr(dE), 0.0), tr(t0s), tr(t1s),
                    jnp.full((N, n), TRACK, jnp.int32), jnp.broadcast_to(use[:, None], (N, n)))
