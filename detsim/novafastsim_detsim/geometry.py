@@ -130,8 +130,9 @@ def windows(det: Detector, max_len=None) -> tuple[int, int]:
     if max_len is None or max_len >= det.settings.max_segment:
         return det.plane_window, det.cell_window
     g = det.geometry
-    kp = int(math.ceil(max_len / g.plane_pitch)) + 1
-    kc = int(math.ceil(max_len / g.cell_pitch)) + 1
+    L = max_len * (1 + 1e-4) + 1e-3     # margin: a float32 step at z ~ 1000 cm can exceed max_len by ~1e-4 cm
+    kp = int(math.ceil(L / g.plane_pitch)) + 1
+    kc = int(math.ceil(L / g.cell_pitch)) + 1
     return min(kp, det.plane_window), min(kc, det.cell_window)
 
 
