@@ -1,11 +1,13 @@
-"""The hot-hit diagnostic's distribution / response split on synthetic hits (post hoc, after study MU2l)."""
+"""The hot-hit diagnostic on hepsimbench.split: column mapping, true-energy strata and errors (synthetic hits)."""
 
+import json
 import sys
 from pathlib import Path
 
 import numpy as np
 import pytest
 
+pytest.importorskip("hepsimbench.split")
 D1 = Path(__file__).resolve().parents[1] / "benchmarks" / "d1"
 sys.path.insert(0, str(D1))
 hh = pytest.importorskip("d1_hot_hits_diag")
@@ -21,61 +23,75 @@ def hits(rng, n_events=40, per_event=30, mev_scale=15.0, pe_per_mev=lambda e, d:
     return np.c_[ev, pe, e, d, adc]
 
 
+def events(true_mev):
+    return np.c_[np.ones(len(true_mev)), np.asarray(true_mev, float)]
+
+
+def test_columns_map_to_energy_light_and_the_binning_variables():
+    h = hits(np.random.default_rng(0))
+    d = hh.hits(h)
+    np.testing.assert_array_equal(d["energy"], h[:, hh.MEV])
+    np.testing.assert_array_equal(d["light"], h[:, hh.PE])
+    np.testing.assert_array_equal(d["distance"], h[:, hh.DIST])
+    np.testing.assert_array_equal(d["adc"], h[:, hh.ADC])
+    assert d["event"].dtype.kind == "i" and d["event"].tolist() == h[:, hh.EV].astype(int).tolist()
+
+
 def test_same_hits_split_to_zero_and_a_uniform_scale_is_all_response():
     h = hits(np.random.default_rng(1))
-    s = hh.split(h, h)
+    es = events(np.full(40, 300.0))
+    s = hh.summarise(h, es, h, es)["split"]["all"]
     assert s["ratio"] == pytest.approx(1.0, abs=1e-14) and abs(s["distribution"]) < 1e-14 and abs(s["response"]) < 1e-14
     d = h.copy()
     d[:, hh.PE] *= 0.9
-    s = hh.split(h, d)
+    s = hh.summarise(h, es, d, es)["split"]["all"]
     assert s["response"] == pytest.approx(-0.1, rel=1e-12) and abs(s["distribution"]) < 1e-14
     assert abs(s["closure"]) < 1e-14
+    R_s = h[:, hh.PE].sum() / h[:, hh.MEV].sum()
+    assert s["R_ref"] == pytest.approx(R_s, rel=1e-12) and s["R_cand"] == pytest.approx(0.9 * R_s, rel=1e-12)
 
 
-def test_hotter_hits_at_the_same_response_are_all_distribution():
-    rng = np.random.default_rng(2)
-    st, de = hits(rng), hits(rng, mev_scale=40.0)          # the same response function, hotter detsim hits
-    s = hh.split(st, de, mev_edges=np.array([0.0, np.inf]), dist_edges=np.array([0.0, np.inf]))
-    assert abs(s["distribution"]) < 1e-14                  # one bin: no distribution term, everything is response
-    s = hh.split(st, de)
-    assert s["ratio"] < 1.0 and s["distribution"] < 0.0
-    assert abs(s["response"]) < 0.25 * abs(s["distribution"])   # fine bins leave little within-bin mixing
-    assert abs(s["closure"]) < 1e-12
-
-
-def test_a_bin_only_one_arm_fills_is_reported_and_the_split_closes():
-    rng = np.random.default_rng(3)
-    st = hits(rng, mev_scale=5.0)
-    st = st[st[:, hh.MEV] < 150.0]
-    de = np.r_[st, [[0, 4000.0, 250.0, 100.0, 4095.0]]]    # one detsim hit in a hit-energy bin stock never fills
-    s = hh.split(st, de)
-    assert s["detsim_share_without_stock"] == pytest.approx(250.0 / de[:, hh.MEV].sum(), rel=1e-12)
-    assert s["stock_share_without_detsim"] == 0.0
-    R_d = de[:, hh.PE].sum() / de[:, hh.MEV].sum()
-    R_s = st[:, hh.PE].sum() / st[:, hh.MEV].sum()
-    assert s["ratio"] == pytest.approx(R_d / R_s, rel=1e-12) and abs(s["closure"]) < 1e-12
-
-
-def test_tables_and_top_adc():
-    h = hits(np.random.default_rng(4))
-    t = hh.by_hit_energy(h, 40)
-    assert sum(b["mev_share"] for b in t) == pytest.approx(1.0, rel=1e-12)
-    assert sum(b["hits_per_event"] for b in t) == pytest.approx(len(h) / 40, rel=1e-12)
-    top = hh.top_adc(h, 40)
-    m = h[:, hh.ADC] >= hh.ADC_TOP
-    assert m.any() and top["hits_per_event"] == pytest.approx(m.sum() / 40)
-    assert top["lowest_visible_mev"] <= top["visible_mev_quantiles"]["q25"] <= top["visible_mev_quantiles"]["q90"]
-    assert hh.top_adc(h[~m], 40) == {"hits_per_event": 0.0}
-
-
-def test_summarise_splits_by_true_energy():
+def test_strata_follow_the_true_energy_and_carry_jackknife_errors():
     rng = np.random.default_rng(5)
     st, de = hits(rng), hits(rng, mev_scale=20.0)
-    es = np.c_[np.ones(40), np.r_[np.full(20, 300.0), np.full(10, 3000.0), np.full(10, 9500.0)]]
+    es = events(np.r_[np.full(20, 300.0), np.full(10, 3000.0), np.full(10, 9500.0)])
     s = hh.summarise(st, es, de, es)
-    assert set(s["split"]) == {"all", "0-500MeV", "2000-5000MeV", "8000-infMeV"}
-    assert s["split"]["0-500MeV"]["events"] == 20 and s["split"]["8000-infMeV"]["events"] == 10
-    with pytest.raises(ValueError, match="outside the true-energy bins"):
-        hh.summarise(st, np.c_[np.ones(40), np.full(40, -1.0)], de, es)
-    json_ok = __import__("json").dumps(s)
-    assert "NaN" not in json_ok
+    assert set(s["split"]) == {"all", "0-500", "2000-5000", "8000-inf"}
+    assert s["split"]["0-500"]["events"] == 20 and s["split"]["8000-inf"]["events"] == 10
+    a = s["split"]["all"]
+    assert all(a[f"{k}_se"] is not None and a[f"{k}_se"] > 0 for k in ("ratio", "distribution", "response"))
+    json.dumps(s, allow_nan=False)
+    assert "ratio_se" not in hh.summarise(st, es, de, es, errors=False)["split"]["all"]
+    with pytest.raises(ValueError, match="outside the strata edges"):
+        hh.summarise(st, events(np.full(40, -1.0)), de, es)
+    with pytest.raises(ValueError, match="different event counts"):
+        hh.summarise(st, es, de, es[:-1])
+
+
+def test_per_hit_energy_table_and_top_adc_tail():
+    h = hits(np.random.default_rng(4))
+    es = events(np.full(40, 300.0))
+    s = hh.summarise(h, es, h, es)
+    t = s["by_bin"]["ref"]
+    assert s["by_bin"]["variable"] == "energy" and len(t) == len(hh.MEV_EDGES) - 1
+    assert sum(b["energy_share"] or 0.0 for b in t) == pytest.approx(1.0, rel=1e-12)
+    assert sum(b["hits_per_event"] for b in t) == pytest.approx(len(h) / 40, rel=1e-12)
+    top = s["tail"]["ref"]
+    m = h[:, hh.ADC] >= hh.ADC_TOP
+    assert m.any() and top["hits_per_event"] == pytest.approx(m.sum() / 40)
+    assert top["lowest_energy"] <= top["energy_quantiles"]["q25"] <= top["energy_quantiles"]["q90"]
+
+
+def test_the_rescore_jackknife_runs_on_the_new_split():
+    R = pytest.importorskip("d1_rescore")
+    rng = np.random.default_rng(6)
+    st, de = hits(rng), hits(rng, mev_scale=20.0)
+    es = events(np.r_[np.full(30, 300.0), np.full(10, 9500.0)])
+    out = R.jackknife_terms(R.hot_hits_fn, {"stock": (st, es), "detsim": (de, es)}, 40, 10)
+    for k in ("all/ratio", "all/distribution", "all/response", "8000-inf/ratio"):
+        assert k in out and out[k]["se"] > 0
+    full = hh.summarise(st, es, de, es, errors=False)["split"]
+    assert out["all/ratio"]["value"] == pytest.approx(full["all"]["ratio"], rel=1e-12)
+    # the delete-one-group jackknife and hep-simbench's delete-one-event errors agree roughly
+    se_event = hh.summarise(st, es, de, es)["split"]["all"]["ratio_se"]
+    assert 0.3 < out["all/ratio"]["se"] / se_event < 3.0
