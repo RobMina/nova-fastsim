@@ -64,6 +64,23 @@ detection term) and never differentiate the sampled chain, following the hep-sim
 | APD + front end (scint-fibre-fastsim) | QE; unit-peak CR-RC shaper, samples every `tick`, dual-correlated sampling with `dcs_lag`; expected DCS peak; hit probability = average over the charge fluctuation (gamma-shaped, variance F·PE; Gauss–Hermite through Wilson–Hilferty) of P(any DCS sample > threshold) with per-sample noise. Agrees with the sampled hit rate within 0.03 near threshold. Optional ADC ceiling (`apd.adc_max`, spread `apd.adc_max_sigma`; none by default): the recorded ADC is capped, a saturated hit's charge grows as `apd.sat_recovery` × ln(peak / ceiling), and the expected ADC is E[min(ADC, ceiling)]. Optional board crosstalk (`Settings.apd_group` cells of a plane per APD / front-end board, `apd.crosstalk`; off by default): each channel's charge is reduced by `apd.crosstalk` times the summed charge of the other channels on its board | `apd.*`, hit time |
 | Reco | per view weighted regression of u on z → direction; each view's cells attenuation-corrected at the other view's centroid → visible energy; `reco_scale` | the charges, hence everything above |
 
+### Speed settings (opt-in; the results do not change)
+
+- `Settings.segment_capacity` (default 0 = off): the sampled path keeps at most this many segment rows per event, the
+  ones that carry energy, before the cell overlaps are computed. Rows without energy add exact zeros, so the response
+  is unchanged while nothing is dropped; `diag["capacity_overflow"]` counts dropped rows (their energy is lost) and
+  must be 0. Not used for the expected (mean) deposits.
+- `Settings.channel_capacity` (default 0 = off): the expected front end is evaluated only on the lit channels (charge
+  above zero after the board coupling), at most this many per event; every other channel gets the value of a
+  zero-charge channel, which does not depend on the time. `diag["channel_overflow"]` counts lit channels beyond the
+  capacity and must be 0.
+- `Settings.block_windows` (default off): blocks of segments known to be short use smaller plane and cell windows
+  (the same overlaps up to round-off in the sums over a segment's pieces).
+
+The cell lookup inside a plane is a binary search over the cell edges; it gives the same cells as the comparison it
+replaces (tested, ties and NaN included). The capacities keep the gradients (tested). Size them from the overflow
+counters of a representative sample: a capacity that overflows loses energy or light.
+
 ## Detector description
 
 `Detector(geometry, settings)` is static (a jit argument); parameters are a dict of arrays. Defaults are a

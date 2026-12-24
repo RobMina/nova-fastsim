@@ -11,6 +11,7 @@ centre.
 
 from __future__ import annotations
 
+import math
 from typing import NamedTuple
 
 import jax
@@ -123,10 +124,37 @@ def _norm(d):
     return jnp.where(pos, jnp.sqrt(jnp.where(pos, sq, 1.0)), 0.0)
 
 
-def pieces(det: Detector, p0, p1) -> Pieces:
-    """Overlaps of segments ``p0 -> p1`` (``[S, 3]``, cm) with the cells."""
+def windows(det: Detector, max_len=None) -> tuple[int, int]:
+    """``(plane_window, cell_window)`` for segments no longer than ``max_len`` cm (default ``Settings.max_segment``),
+    never larger than the detector's windows."""
+    if max_len is None or max_len >= det.settings.max_segment:
+        return det.plane_window, det.cell_window
     g = det.geometry
-    P, C, Kp, Kc = g.n_planes, g.n_cells, det.plane_window, det.cell_window
+    kp = int(math.ceil(max_len / g.plane_pitch)) + 1
+    kc = int(math.ceil(max_len / g.cell_pitch)) + 1
+    return min(kp, det.plane_window), min(kc, det.cell_window)
+
+
+def _count_le(table, row, x):
+    """Number of entries of ``table[row]`` (rows sorted) that are ``<= x``, by binary search."""
+    n = table.shape[-1]
+    lo = jnp.zeros(x.shape, jnp.int32)
+    hi = jnp.full(x.shape, n, jnp.int32)
+    for _ in range(n.bit_length()):
+        act = lo < hi
+        mid = (lo + hi) // 2
+        le = table[row, jnp.minimum(mid, n - 1)] <= x
+        lo = jnp.where(act & le, mid + 1, lo)
+        hi = jnp.where(act & ~le, mid, hi)
+    return lo
+
+
+def pieces(det: Detector, p0, p1, window=None) -> Pieces:
+    """Overlaps of segments ``p0 -> p1`` (``[S, 3]``, cm) with the cells; ``window`` ``(planes, cells)`` replaces the
+    detector's windows for segments known to be short (:func:`windows`)."""
+    g = det.geometry
+    P, C = g.n_planes, g.n_cells
+    Kp, Kc = (det.plane_window, det.cell_window) if window is None else window
     lay = layout(det, p0.dtype)
     d = p1 - p0
     L = _norm(d)
@@ -161,19 +189,19 @@ def pieces(det: Detector, p0, p1) -> Pieces:
 
     ua = jax.lax.stop_gradient(u0 + jnp.clip(ta, 0.0, 1.0) * du)
     ub = jax.lax.stop_gradient(u0 + jnp.clip(tb, 0.0, 1.0) * du)
-    edges = lay.cell_edges[pc][..., 1:-1]                                  # [S, Kp, C - 1] inner boundaries
-    c_first = jnp.sum(edges <= jnp.minimum(ua, ub)[..., None], axis=-1).astype(jnp.int32)
-    c_last = jnp.sum(edges <= jnp.maximum(ua, ub)[..., None], axis=-1).astype(jnp.int32)
-    c_first = jnp.where(jnp.minimum(ua, ub) < lay.cell_edges[pc][..., 0], -1, c_first)
-    c_last = jnp.where(jnp.maximum(ua, ub) >= lay.cell_edges[pc][..., -1], C, c_last)
+    inner = lay.cell_edges[:, 1:-1]                                         # [P, C - 1] inner boundaries
+    c_first = _count_le(inner, pc, jnp.minimum(ua, ub))
+    c_last = _count_le(inner, pc, jnp.maximum(ua, ub))
+    c_first = jnp.where(jnp.minimum(ua, ub) < lay.cell_edges[pc, 0], -1, c_first)
+    c_last = jnp.where(jnp.maximum(ua, ub) >= lay.cell_edges[pc, -1], C, c_last)
     c_start = jnp.clip(c_first, 0, C - 1)
     ovf_c = jnp.any(hit_p & ((jnp.minimum(c_last, C - 1) - jnp.maximum(c_first, 0) + 1) > Kc), axis=1)
     cells = c_start[..., None] + jnp.arange(Kc, dtype=jnp.int32)          # [S, Kp, Kc]
     valid = hit_p[..., None] & (cells < C)
 
     cc = jnp.clip(cells, 0, C - 1)
-    u_lo = jnp.take_along_axis(lay.u_lo[pc], cc, axis=-1)
-    u_w = jnp.take_along_axis(lay.u_width[pc], cc, axis=-1)
+    u_lo = lay.u_lo[pc[..., None], cc]
+    u_w = lay.u_width[pc[..., None], cc]
     tu0, tu1 = slab(u0[..., None], du[..., None], u_lo, u_lo + u_w)
     t0 = jnp.maximum(ta[..., None], tu0)
     t1 = jnp.minimum(tb[..., None], tu1)
