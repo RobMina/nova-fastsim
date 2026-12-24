@@ -209,6 +209,7 @@ class Settings:
     block_windows: bool = False  # smaller plane/cell windows for blocks of short sampled segments (round-off only)
     segment_capacity: int = 0  # rows per sampled event kept for the geometry after dropping empty ones (0 = all)
     channel_capacity: int = 0  # lit channels per event given the expected front-end response (0 = all channels)
+    scan_unroll: int = 1      # track steps per iteration of the stepping scans (fewer, fatter loop steps; round-off only)
     apd_group: int = 0        # cells per plane that share an APD / front-end board (crosstalk groups; 0 = none)
     n_samples: int = 8        # readout samples after the hit
     tick: float = 125.0       # ns per readout sample

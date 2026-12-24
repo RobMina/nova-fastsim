@@ -178,3 +178,43 @@ def test_channel_capacity_keeps_the_expected_front_end(dtype, group):
     g0 = jax.jit(jax.grad(lambda q, s: jnp.sum(sim.accumulate(det, q, s).p_hit)))(p, seg)["optics.yield_per_mev"]
     g1 = jax.jit(jax.grad(lambda q, s: jnp.sum(sim.accumulate(lit, q, s).p_hit)))(p, seg)["optics.yield_per_mev"]
     np.testing.assert_allclose(float(g1), float(g0), rtol=10 * rtol)
+
+
+FAT = ds.Detector(GEOM, replace(MU2.settings, scan_unroll=5))   # 5 divides neither 256 nor 24: remainder steps too
+
+
+@pytest.mark.parametrize("dtype,rtol", [(jnp.float64, 1e-12), (jnp.float32, 1e-5)])
+def test_scan_unroll_gives_the_same_deposits_and_response(dtype, rtol):
+    p, ev, key = params(dtype), event(dtype), jax.random.PRNGKey(7)
+    tabs = sim.tables(dtype)
+    ref = jax.jit(lambda q: deposits.sampled_from_particles(MU2, q, tabs, ev, key))(p)
+    got = jax.jit(lambda q: deposits.sampled_from_particles(FAT, q, tabs, ev, key))(p)
+    assert float(jnp.sum(jnp.where(ref.mask, ref.edep, 0))) > 100.0
+    for name, a, b in zip(ref._fields, got, ref):
+        a, b = np.asarray(a), np.asarray(b)
+        if a.dtype.kind in "biu":
+            np.testing.assert_array_equal(a, b, err_msg=name)
+        else:
+            np.testing.assert_allclose(a, b, rtol=rtol, atol=rtol * max(float(np.abs(b).max()), 1.0), err_msg=name)
+    r0, r1 = sim.sampled_deposits(MU2, p, ev, key), sim.sampled_deposits(FAT, p, ev, key)
+    for f in ("edep", "pe", "adc", "p_hit"):
+        b = np.asarray(getattr(r0, f))
+        np.testing.assert_allclose(np.asarray(getattr(r1, f)), b, rtol=100 * rtol, atol=100 * rtol * float(np.abs(b).max()))
+
+
+def test_scan_unroll_keeps_the_gradients_and_refuses_zero():
+    p, ev, key = params(jnp.float64), event(jnp.float64), jax.random.PRNGKey(7)
+    names = ("track_xi_scale", "track_ms_scale", "rho_stop", "optics.yield_per_mev")
+
+    def f(theta, det):
+        q = dict(p)
+        q.update({n: theta[i] for i, n in enumerate(names)})
+        return jnp.sum(sim.sampled_deposits(det, q, ev, key).pe)
+
+    theta = jnp.stack([p[n] for n in names])
+    g0, g1 = jax.grad(f)(theta, MU2), jax.grad(f)(theta, FAT)
+    assert np.all(np.isfinite(np.asarray(g0))) and np.any(np.asarray(g0) != 0)
+    np.testing.assert_allclose(np.asarray(g1), np.asarray(g0), rtol=1e-9)
+    with pytest.raises(ValueError, match="scan_unroll"):
+        deposits.sampled_from_particles(ds.Detector(GEOM, replace(MU2.settings, scan_unroll=0)), p,
+                                        sim.tables(jnp.float64), ev, key)
