@@ -262,17 +262,17 @@ def dense_hits(s: SparseHits, shape) -> Hits:
     lead = index.shape[:-1]
     flat = index.reshape(-1, index.shape[-1])
     size = int(np.prod(shape))
+    ok = flat >= 0
+    rows = np.broadcast_to(np.arange(flat.shape[0])[:, None], flat.shape)[ok]
+    cols = flat[ok]
     out = {}
     for f in ("pe", "adc", "time"):
         v = np.asarray(getattr(s, f)).reshape(flat.shape)
         d = np.zeros((flat.shape[0], size), v.dtype)
-        for i in range(flat.shape[0]):
-            ok = flat[i] >= 0
-            d[i, flat[i][ok]] = v[i][ok]
+        d[rows, cols] = v[ok]
         out[f] = d.reshape(*lead, *shape)
     hit = np.zeros((flat.shape[0], size), bool)
-    for i in range(flat.shape[0]):
-        hit[i, flat[i][flat[i] >= 0]] = True
+    hit[rows, cols] = True
     return Hits(out["pe"], out["adc"], out["time"], hit.reshape(*lead, *shape))
 
 

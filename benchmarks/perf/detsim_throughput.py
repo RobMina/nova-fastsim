@@ -27,9 +27,11 @@ Fetch modes: ``hits`` copies the four ``[P, C]`` hit arrays of every batch to th
 read-out channels on the device first (``sim.sparse_hits``, ``--hit-capacity`` slots per event; ``hit_overflow``, the
 read-out channels beyond it, is summed into ``diag_overflow`` and must be 0); ``summary`` returns per-event sums only
 (the device-resident rate). ``--in-flight K`` keeps K batches dispatched before the oldest is fetched (1 = the
-previous behaviour), and starts each batch's device-to-host copy as soon as it is dispatched. ``--device-inputs`` puts
+previous loop); with K > 1 each batch's device-to-host copy starts as soon as it is dispatched. Up to K + 1 batches'
+outputs are then on the device at once (size the batch for that), and the per-batch walls are those of the fetches,
+so the first one also carries the first K dispatches (the total wall is exact). ``--device-inputs`` puts
 the whole sample's particle arrays on the device once per dtype and gathers each batch there, so no host-to-device
-copy runs inside a pass.
+copy runs inside a pass (the sample then counts in the device's peak memory).
 The per-event summaries are computed before the compaction, so ``--check-out`` summaries match across fetch modes;
 with ``sparse`` the ``--check-cells`` arrays hold the read-out channels only (0 elsewhere, where ``hits`` keeps
 the sampled charge), so compare cells across fetch modes on the read-out channels.
@@ -285,7 +287,8 @@ def run_pass(fn, parts_host, order, b, seed, dtype, fetch, record_batches=False,
     for idx, real in bl:
         sub, ev = put(idx)
         out = fn(sub, ev, seed)
-        _start_copy(out if fetch in ("hits", "sparse") else out[1])
+        if in_flight > 1:
+            _start_copy(out if fetch in ("hits", "sparse") else out[1])
         queue.append((out, real))
         if len(queue) > in_flight:
             drain_one()
@@ -548,6 +551,11 @@ def main(argv=None):
     c.add_argument("--min-frac", type=float, default=0.95, help="fraction of events within tolerance to pass")
     c.add_argument("--out")
     a = ap.parse_args(argv)
+    if a.cmd == "run":
+        if a.in_flight < 1:
+            ap.error("--in-flight must be >= 1")
+        if a.fetch == "sparse" and a.hit_capacity <= 0:
+            ap.error("--fetch sparse needs --hit-capacity > 0")
     return cmd_run(a) if a.cmd == "run" else cmd_compare(a)
 
 
