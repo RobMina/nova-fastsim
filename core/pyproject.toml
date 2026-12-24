@@ -14,8 +14,9 @@ dependencies = ["numpy", "hep-simlib @ git+https://github.com/RobMina/hep-simlib
 [project.optional-dependencies]
 jax = ["jax"]
 hepsim = []  # kept so existing 'core[hepsim]' installs resolve; hep-simlib is now a dependency
-# hep-simbench for benchmarks/hepsimbench_nd.py synthetic dry-run
-bench = ["hep-simbench @ git+https://github.com/RobMina/hep-simbench.git@d4525b270b3e32b2ed013de9a15ef97445ecd9f0"]
+# hep-simbench for benchmarks/hepsimbench_nd.py and the D1 tools (rescore, hot-hit split, parent comparison)
+# scipy for the D1 fits (Nelder-Mead); jax no longer pulls it in from 0.12.2
+bench = ["hep-simbench @ git+https://github.com/RobMina/hep-simbench.git@9c9a1dca8cb54868cbb57eea8445462ad26d0cd3", "scipy"]
 test = ["pytest"]
 
 [tool.setuptools.packages.find]

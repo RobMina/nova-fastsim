@@ -4,18 +4,19 @@
         --chunk-ids ID ... --params FIT.json ... [--split train] [--max-events 1500] [--batch 50] [--seed 7]
 
 The signal hits of d1_light_budget_diag.py (same events, same visible energy and PE per hit, the same detsim draw) are
-binned in the hit's visible energy (log bins) and its distance to the readout. With s_b a bin's share of the signal
-visible energy and r_b its PE per visible MeV, the light per visible MeV is R = sum s_b r_b, and
+split with ``hepsimbench.split`` (stock the reference, detsim the candidate), binned in the hit's visible energy (log
+bins) and its distance to the readout. With s_b a bin's share of the signal visible energy and r_b its PE per visible
+MeV, the light per visible MeV is R = sum s_b r_b, and
 
     R_detsim - R_stock = sum_b (s_detsim - s_stock) r_stock  +  sum_b s_detsim (r_detsim - r_stock)
 
 exactly: the first term is the distribution of the visible energy over hit energies and distances (detsim's shares at
-stock's response), the second the response at a fixed hit energy and distance. A bin empty in one arm takes the other
-arm's r (the identity holds for any value; the share of each arm's energy in such bins is reported). The split is
-given overall and in bins of the true energy. Per hit-energy bin (distances merged): hits per event, energy share and
-PE per visible MeV of both arms; and for the hits in the light budget's top ADC bin (ADC >= 3400), quantiles of their
-visible energy and their mean PE. Detsim in both floats (one draw each, the same keys). Collaboration data: write
-OUT.json to a private area.
+stock's response), the second the response at a fixed hit energy and distance. The split is given overall and in
+strata of the true energy, with delete-one-event jackknife errors (an event leaves both arms) and the paired total
+light and energy ratios. Per hit-energy bin (distances merged): hits per event, energy share and PE per visible MeV of
+both arms; and for the hits in the light budget's top ADC bin (ADC >= 3400), quantiles of their visible energy and
+their mean PE. Detsim in both floats (one draw each, the same keys). Collaboration data: write OUT.json to a private
+area.
 """
 from __future__ import annotations
 
@@ -25,6 +26,7 @@ import sys
 from pathlib import Path
 
 import numpy as np
+from hepsimbench import split as HS
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -36,78 +38,32 @@ import d1_light_budget_diag as B  # noqa: E402
 EV, PE, MEV, DIST, ADC = range(5)
 MEV_EDGES = np.array([0.0, 1.0, 2.0, 5.0, 10.0, 20.0, 30.0, 50.0, 75.0, 100.0, 150.0, 200.0, 300.0, np.inf])
 DIST_EDGES = B.DIST_EDGES
-E_BINS = ((0.0, 500.0), (500.0, 1000.0), (1000.0, 2000.0), (2000.0, 5000.0),
-          (5000.0, 6000.0), (6000.0, 8000.0), (8000.0, np.inf))   # above 6 GeV a shower outgrows n_stoch 256
+BINS = {"energy": MEV_EDGES, "distance": DIST_EDGES}
+# true-energy strata (MeV); above 6 GeV a shower outgrows n_stoch 256
+E_EDGES = np.array([0.0, 500.0, 1000.0, 2000.0, 5000.0, 6000.0, 8000.0, np.inf])
 ADC_TOP = 3400.0
-QUANTILES = (0.25, 0.5, 0.75, 0.9)
 
 
-def cells(h, mev_edges=MEV_EDGES, dist_edges=DIST_EDGES):
-    """Per (hit-energy, distance) bin: visible MeV and PE, flattened."""
-    nm, nd = len(mev_edges) - 1, len(dist_edges) - 1
-    bm = np.clip(np.searchsorted(mev_edges, h[:, MEV], side="right") - 1, 0, nm - 1)
-    bd = np.clip(np.searchsorted(dist_edges, h[:, DIST], side="right") - 1, 0, nd - 1)
-    k = bm * nd + bd
-    return np.bincount(k, h[:, MEV], minlength=nm * nd), np.bincount(k, h[:, PE], minlength=nm * nd)
+def hits(h) -> dict:
+    """A D1 hit array as hepsimbench.split hits: energy = visible MeV, light = PE."""
+    return {"event": h[:, EV].astype(np.int64), "energy": h[:, MEV], "light": h[:, PE], "distance": h[:, DIST],
+            "adc": h[:, ADC]}
 
 
-def split(hs, hd, **kw):
-    """R per arm and the exact distribution / response split of R_detsim - R_stock (both as fractions of R_stock)."""
-    es, ps = cells(hs, **kw)
-    ed, pd = cells(hd, **kw)
-    ss, sd = es / es.sum(), ed / ed.sum()
-    with np.errstate(invalid="ignore", divide="ignore"):
-        rs, rd = ps / es, pd / ed
-    only_s, only_d = (es > 0) & (ed == 0), (ed > 0) & (es == 0)
-    rs = np.where(es > 0, rs, np.where(ed > 0, rd, 0.0))
-    rd = np.where(ed > 0, rd, rs)
-    R_s, R_d = float(np.sum(ss * rs)), float(np.sum(sd * rd))
-    dist, resp = float(np.sum((sd - ss) * rs)), float(np.sum(sd * (rd - rs)))
-    return {"R_stock": R_s, "R_detsim": R_d, "ratio": R_d / R_s, "distribution": dist / R_s,
-            "response": resp / R_s, "closure": (R_d - R_s - dist - resp) / R_s,
-            "stock_share_without_detsim": float(ss[only_s].sum()),
-            "detsim_share_without_stock": float(sd[only_d].sum())}
+def summarise(hs, es, hd, ed, errors: bool = True) -> dict:
+    """hepsimbench.split.summarise of the two arms: the split overall and per true-energy stratum ("lo-hi" in MeV),
+    the per-hit-energy tables ("by_bin") and the top-ADC hits ("tail"); "ref" is stock and "cand" detsim.
 
-
-def by_hit_energy(h, n_events, edges=MEV_EDGES):
-    b = np.clip(np.searchsorted(edges, h[:, MEV], side="right") - 1, 0, len(edges) - 2)
-    tot = h[:, MEV].sum()
-    out = []
-    for k in range(len(edges) - 1):
-        m = b == k
-        e = h[m, MEV].sum()
-        out.append({"lo": float(edges[k]), "hi": float(edges[k + 1]), "hits_per_event": float(m.sum() / n_events),
-                    "mev_share": float(e / tot), "pe_per_mev": float(h[m, PE].sum() / e) if e > 0 else None,
-                    "mean_distance_cm": float(h[m, DIST].mean()) if m.any() else None})
-    return out
-
-
-def top_adc(h, n_events, top=ADC_TOP):
-    m = h[:, ADC] >= top
-    if not m.any():
-        return {"hits_per_event": 0.0}
-    q = np.quantile(h[m, MEV], QUANTILES)
-    return {"hits_per_event": float(m.sum() / n_events), "mean_pe": float(h[m, PE].mean()),
-            "mean_visible_mev": float(h[m, MEV].mean()),
-            "pe_per_mev": float(h[m, PE].sum() / h[m, MEV].sum()),
-            "visible_mev_quantiles": {f"q{int(100 * p)}": float(v) for p, v in zip(QUANTILES, q)},
-            "lowest_visible_mev": float(h[m, MEV].min())}
-
-
-def summarise(hs, es, hd, ed):
+    es, ed: event rows (visible MeV, true MeV), row i = event i of the hits; both arms are the same events."""
     n = len(es)
-    r = {"all": split(hs, hd)}
-    for lo, hi in E_BINS:
-        ks = np.flatnonzero((es[:, 1] >= lo) & (es[:, 1] < hi))
-        if len(ks) == 0:
-            continue
-        r[f"{lo:g}-{hi:g}MeV"] = split(hs[np.isin(hs[:, EV], ks)], hd[np.isin(hd[:, EV], ks)])
-        r[f"{lo:g}-{hi:g}MeV"]["events"] = int(len(ks))
-    binned = sum(v["events"] for k, v in r.items() if k != "all")
-    if binned != n:
-        raise ValueError(f"{n - binned} events outside the true-energy bins")
-    return {"split": r, "by_hit_visible_mev": {"stock": by_hit_energy(hs, n), "detsim": by_hit_energy(hd, n)},
-            "top_adc": {"stock": top_adc(hs, n), "detsim": top_adc(hd, n)}}
+    if len(ed) != n:
+        raise ValueError("stock and detsim have different event counts")
+    return HS.summarise(hits(hs), hits(hd), BINS, strata=(np.arange(n), es[:, 1], E_EDGES),
+                        per_bin=("energy", MEV_EDGES), tail_cut=("adc", ADC_TOP), n_events=n, errors=errors)
+
+
+def _fmt(x) -> str:
+    return "-" if x is None else f"{x:.4f}"
 
 
 def main(argv=None) -> int:
@@ -144,7 +100,8 @@ def main(argv=None) -> int:
         if not np.allclose(es[:, 1], ed[:, 1], rtol=1e-4):
             raise SystemExit("stock and detsim events are not the same")
         s = summarise(hs, es, hd, ed)
-        if abs(s["split"]["all"]["closure"]) > 1e-9:
+        closure = s["split"]["all"]["closure"]
+        if closure is None or abs(closure) > 1e-9:
             raise SystemExit(f"distribution + response does not close ({dt})")
         res["dtypes"][dt] = s
         per_event.update({f"{dt}_hits": hd, f"{dt}_events": ed})
@@ -153,9 +110,14 @@ def main(argv=None) -> int:
     for dt, s in res["dtypes"].items():
         print(dt)
         for k, v in s["split"].items():
-            print(f"  {k:>14}  R ratio {v['ratio']:.4f}  distribution {v['distribution']:+.4f}  "
-                  f"response {v['response']:+.4f}  (unmatched shares {v['stock_share_without_detsim']:.4f} / "
-                  f"{v['detsim_share_without_stock']:.4f})")
+            if "ratio" not in v:
+                print(f"  {k:>14}  {v.get('status')}")
+                continue
+            se = {t: v.get(f"{t}_se") for t in ("ratio", "distribution", "response")}
+            print(f"  {k:>14}  R ratio {_fmt(v['ratio'])} +- {_fmt(se['ratio'])}  distribution "
+                  f"{_fmt(v['distribution'])} +- {_fmt(se['distribution'])}  response {_fmt(v['response'])} +- "
+                  f"{_fmt(se['response'])}  (unmatched shares {_fmt(v['ref_share_without_cand'])} / "
+                  f"{_fmt(v['cand_share_without_ref'])})")
     return 0
 
 

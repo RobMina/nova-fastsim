@@ -248,7 +248,7 @@ def jackknife_terms(fn, arms: dict, n_events: int, groups: int) -> dict:
 
 def hot_hits_fn(stock, detsim):
     import d1_hot_hits_diag as H
-    return H.summarise(stock[0], stock[1], detsim[0], detsim[1])["split"]
+    return H.summarise(stock[0], stock[1], detsim[0], detsim[1], errors=False)["split"]   # errors: the group jackknife
 
 
 def light_fn(stock, detsim):
