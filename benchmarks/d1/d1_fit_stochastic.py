@@ -21,6 +21,13 @@ its start, as in a fit) at FIT.json's ``params`` with FIT.json's ``settings`` in
 ``fits_on_train.stochastic.hot_shares`` (study MU2p: ``lo_log10_mev``, ``classes_gev``) adds a term to the objective:
 per event, the share of the deposited energy in cells above ``lo_log10_mev``, binned as the cell spectrum (weighted
 by energy), one block per true-energy class ``[lo, hi)`` in GeV (null: no upper edge); absent, no such term.
+Study MU2s adds two optional keys: ``groups_log10_mev`` (edges; null: no upper edge) sums the hot bins into wider
+groups (each bin by its lower edge), and ``se_floor`` (``abs``, ``rel``) floors the term's uncertainty at
+``max(abs, rel * |stock|)`` in the bins that have one. ``--evaluate`` also records the observables' sums over
+``fits_on_train.stochastic.jackknife_groups`` consecutive groups of whole batches (stock and detsim, the same events
+and keys at every endpoint), for the paired event jackknife of ``d1_objective_jackknife.py``. The evaluated file is
+applied after ``--params`` (all its parameters and settings), so an endpoint that fitted other parameters (a hinge
+slope) is evaluated as it was fitted.
 """
 from __future__ import annotations
 
@@ -42,7 +49,8 @@ CRIT = HERE / "stochastic_criteria.json"
 N_SPEC_OLD = 30
 # the cell spectrum: log10(MeV) bins over [-1, 2], cells above dropped (configure_spectrum changes it)
 N_SPEC, SPEC_LO, SPEC_W, SPEC_OVERFLOW = N_SPEC_OLD, -1.0, 0.1, False
-# MU2p: {"k0": first spectrum bin of the hot shares, "classes": [(lo, hi) MeV]}; None: no hot-share term
+# MU2p: {"k0": first spectrum bin of the hot shares, "classes": [(lo, hi) MeV]}; MU2s adds "groups" (a [bins, groups]
+# 0/1 matrix or None) and "floor" ((abs, rel) or None); None: no hot-share term
 HOT = None
 
 
@@ -112,11 +120,42 @@ def configure_spectrum(cfg, hot=None):
         if not 0 <= k0 < N_SPEC:
             raise SystemExit(f"hot_shares lo_log10_mev {hot['lo_log10_mev']} is outside the cell spectrum")
         HOT = {"k0": k0, "classes": [(1000.0 * lo, np.inf if hi is None else 1000.0 * hi)
-                                     for lo, hi in hot["classes_gev"]]}
+                                     for lo, hi in hot["classes_gev"]], "groups": None, "floor": None}
+        if hot.get("groups_log10_mev") is not None:
+            HOT["groups"] = hot_groups(k0, hot["groups_log10_mev"])
+        if hot.get("se_floor") is not None:
+            fl = hot["se_floor"]
+            if float(fl["abs"]) < 0 or float(fl["rel"]) < 0:
+                raise SystemExit(f"hot_shares se_floor must not be negative: {fl}")
+            HOT["floor"] = (float(fl["abs"]), float(fl["rel"]))
     PARTS = _parts(N_SPEC, SPEC_LO, SPEC_W, HOT)
     GC_GROUPS = _gc_groups()
     if "jax" in sys.modules:
         sys.modules["jax"].clear_caches()
+
+
+def hot_groups(k0, edges):
+    """Study MU2s: the 0/1 matrix ``[N_SPEC - k0, groups]`` that sums the hot bins into groups by their lower edges
+    (log10 MeV; the last edge may be None: no upper edge). The groups must start at the first hot bin's lower edge,
+    lie on bin edges, increase, and cover every hot bin."""
+    lo_edges = SPEC_LO + SPEC_W * np.arange(k0, N_SPEC)
+    e = [float(x) for x in edges[:-1]] + [np.inf if edges[-1] is None else float(edges[-1])]
+    if len(e) < 2 or any(b <= a for a, b in zip(e[:-1], e[1:])):
+        raise SystemExit(f"hot_shares groups_log10_mev must increase: {edges}")
+    if abs(e[0] - lo_edges[0]) > 1e-9:
+        raise SystemExit(f"hot_shares groups_log10_mev start at {e[0]}, the first hot bin at {lo_edges[0]:.3f}")
+    on_edge = [abs((x - SPEC_LO) / SPEC_W - round((x - SPEC_LO) / SPEC_W)) < 1e-6 for x in e if np.isfinite(x)]
+    if not all(on_edge):
+        raise SystemExit(f"hot_shares groups_log10_mev must lie on the cell spectrum's bin edges: {edges}")
+    g = np.zeros((len(lo_edges), len(e) - 1))
+    for j in range(len(e) - 1):
+        g[(lo_edges >= e[j] - 1e-9) & (lo_edges < e[j + 1] - 1e-9), j] = 1.0
+    if not np.all(g.sum(1) == 1.0):
+        raise SystemExit(f"hot_shares groups_log10_mev {edges} leave hot bins out (top bin edge "
+                         f"{lo_edges[-1]:.2f})")
+    if not np.all(g.sum(0) > 0):
+        raise SystemExit(f"hot_shares groups_log10_mev {edges} have an empty group (top bin edge {lo_edges[-1]:.2f})")
+    return g
 
 
 def depth_moments(xp, edep, vtx_plane):
@@ -140,6 +179,8 @@ def hot_shares(xp, edep, e_true):
     w = xp.maximum(0.0, 1.0 - xp.abs(f[..., None] - xp.arange(HOT["k0"], N_SPEC)))   # [..., cells, bins]
     tot = e.sum(-1)
     h = (w * e[..., None]).sum(-2) / xp.where(tot > 0, tot, 1.0)[..., None]
+    if HOT.get("groups") is not None:                                    # MU2s: wider groups of hot bins
+        h = h @ xp.asarray(HOT["groups"], h.dtype)
     et = xp.asarray(e_true)
     return xp.concatenate([h * ((et >= lo) & (et < hi))[..., None] for lo, hi in HOT["classes"]], axis=-1)
 
@@ -373,6 +414,25 @@ def gradcheck(a, det, base, names, x0, batches, view, n_batches):
     a.gradcheck.write_text(json.dumps(rec, indent=1))
 
 
+def group_sums(per_batch, stock, batch, n_groups):
+    """Study MU2s: the observables summed over ``n_groups`` consecutive groups of whole batches. ``per_batch``: the
+    detsim sums of each batch (events ``[i * batch, (i + 1) * batch)``); ``stock``: the stock observables per event."""
+    nb = len(per_batch)
+    if not 2 <= n_groups <= nb:
+        raise SystemExit(f"jackknife_groups {n_groups} needs 2 to {nb} (the batches)")
+    gid = np.arange(nb) * n_groups // nb
+    n, det_, stk = [], [], []
+    for g in range(n_groups):
+        idx = np.flatnonzero(gid == g)
+        ev_ = np.arange(idx[0] * batch, min((idx[-1] + 1) * batch, len(stock)))
+        n.append(int(len(ev_)))
+        det_.append(np.sum([per_batch[i] for i in idx], axis=0).tolist())
+        stk.append(np.asarray(stock)[ev_].sum(0).tolist())
+    if sum(n) != len(stock):
+        raise SystemExit(f"jackknife groups hold {sum(n)} events, the fit {len(stock)}")
+    return {"n": n, "stock": stk, "detsim": det_}
+
+
 def main(argv=None) -> int:
     import jax
     jax.config.update("jax_enable_x64", True)
@@ -414,9 +474,9 @@ def main(argv=None) -> int:
     configure_spectrum(fc.get("cell_spectrum"), fc.get("hot_shares"))
 
     det, params = config.load_description(a.description)
-    det, prior = apply_fit(det, params, a.params)
-    from dataclasses import replace
     ev = None if a.evaluate is None else json.loads(a.evaluate.read_text())
+    det, prior = apply_fit(det, params, [*a.params, *([] if ev is None else [a.evaluate])])   # MU2s: the endpoint last
+    from dataclasses import replace
     settings = crit["model"]["settings"] if ev is None else ev["settings"]
     det = replace(det, settings=replace(det.settings, **settings))
     lay = layout(det)
@@ -492,6 +552,9 @@ def main(argv=None) -> int:
     se_d = np.sqrt(np.maximum(m2 - m1 ** 2, 0.0) / (len(take) - 1))
     se = np.sqrt(se_s ** 2 + se_d ** 2)
     use = se > 0
+    if HOT is not None and HOT.get("floor") is not None:                 # MU2s: floor the hot-share uncertainties
+        hs_sl, (fa, fr) = dict(PARTS)["hot_shares"], HOT["floor"]
+        se[hs_sl] = np.where(use[hs_sl], np.maximum(se[hs_sl], np.maximum(fa, fr * np.abs(target[hs_sl]))), se[hs_sl])
     print(f"residual bins {int(use.sum())}", flush=True)
 
     cache = {}
@@ -517,8 +580,9 @@ def main(argv=None) -> int:
 
     t0 = time.time()
     if ev is not None:
-        theta = np.array([ev["params"][n] for n in names], float)
-        f = np.asarray(sum(batch_obs(jnp.asarray(theta, jnp.float64), *b)[0] for b in batches) / len(take))
+        theta = np.array([float(params[n]) for n in names], float)            # the endpoint, applied above
+        per_batch = [np.asarray(batch_obs(jnp.asarray(theta, jnp.float64), *b)[0]) for b in batches]
+        f = sum(per_batch) / len(take)
         r = ((f - target) / np.where(use, se, 1.0))[use]
         out = {"criteria_sha256": hashlib.sha256(a.criteria.read_bytes()).hexdigest(), "criteria": a.criteria.name,
                "evaluated": a.evaluate.name, "evaluated_sha256": hashlib.sha256(a.evaluate.read_bytes()).hexdigest(),
@@ -534,6 +598,10 @@ def main(argv=None) -> int:
             hs = dict(PARTS)["hot_shares"]
             out["hot_shares"] = {"config": fc["hot_shares"], "first_bin": HOT["k0"], "stock": target[hs].tolist(),
                                  "detsim": f[hs].tolist(), "se": se[hs].tolist()}
+        n_groups = int(fc.get("jackknife_groups", 0))
+        if n_groups:                                                     # MU2s: sums for the paired event jackknife
+            out["groups"] = group_sums(per_batch, S, a.batch, n_groups)
+            out["se"], out["use"] = se.tolist(), use.tolist()
         a.out.parent.mkdir(parents=True, exist_ok=True)
         a.out.write_text(json.dumps(out, indent=1))
         print(json.dumps({k: out[k] for k in ("params", "settings", "chi2", "chi2_parts")}, indent=1))
