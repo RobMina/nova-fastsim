@@ -53,6 +53,12 @@ def test_count_le_matches_the_comparison_sum(dtype):
     want = np.sum(tab[row] <= x[:, None], axis=1)
     got = np.asarray(geometry._count_le(jnp.asarray(tab), jnp.asarray(row), jnp.asarray(x)))
     np.testing.assert_array_equal(got, want)
+    for n in (0, 1, 2):                                                    # the smallest tables (no search for n = 0)
+        t = np.sort(rng.normal(size=(3, n)), axis=1).astype(dtype)
+        r = rng.integers(0, 3, size=50)
+        y = (rng.normal(size=50) * 2).astype(dtype)
+        got = np.asarray(geometry._count_le(jnp.asarray(t), jnp.asarray(r), jnp.asarray(y)))
+        np.testing.assert_array_equal(got, np.sum(t[r] <= y[:, None], axis=1))
 
 
 def test_windows_never_exceed_the_detector_windows():
@@ -61,6 +67,8 @@ def test_windows_never_exceed_the_detector_windows():
     assert geometry.windows(det, 1e3) == (det.plane_window, det.cell_window)
     kp, kc = geometry.windows(det, 2.0)
     assert kp <= det.plane_window and kc <= det.cell_window and kp * kc < det.plane_window * det.cell_window
+    g = det.geometry                                                      # a step a hair over a whole pitch fits
+    assert geometry.windows(det, 2 * g.plane_pitch)[0] == min(4, det.plane_window)   # 3 planes + 1 for the margin
 
 
 @pytest.mark.parametrize("dtype,rtol", [(jnp.float64, 1e-12), (jnp.float32, 1e-5)])
@@ -116,6 +124,13 @@ def test_segment_capacity_keeps_the_response_and_flags_overflow(dtype, rtol):
     small = ds.Detector(GEOM, replace(MU2.settings, segment_capacity=n // 2))
     lost = sim.sampled_deposits(small, p, ev, key)
     assert int(lost.diag["capacity_overflow"]) == n - n // 2
+    k = np.flatnonzero(np.asarray(seg.mask & (seg.edep != 0)))
+    e_kept = float(np.asarray(seg.edep, np.float64)[k[:n // 2]].sum())
+    np.testing.assert_allclose(float(lost.diag["e_dropped"]), float(lost.diag["e_total"]) - e_kept, rtol=10 * rtol)
+    assert float(got.diag["e_dropped"]) == 0.0
+    every = sim.sampled_deposits(ds.Detector(GEOM, replace(MU2.settings, segment_capacity=seg.edep.shape[0])), p, ev, key)
+    assert int(every.diag["capacity_overflow"]) == 0 and float(every.diag["e_dropped"]) == 0.0   # no compaction
+    np.testing.assert_allclose(np.asarray(every.pe), np.asarray(ref.pe), rtol=rtol, atol=1e-3 * rtol * float(ref.pe.max()))
     assert float(lost.edep.sum()) < float(ref.edep.sum())
     assert "capacity_overflow" not in ref.diag
     x_ref, x_small = sim.expected(MU2, p, ev), sim.expected(small, p, ev)       # the mean deposits are not compacted
@@ -151,9 +166,11 @@ def test_channel_capacity_keeps_the_expected_front_end(dtype, group):
     lit = ds.Detector(GEOM, replace(det.settings, channel_capacity=n + 16))
     got = jax.jit(lambda q, s: sim.accumulate(lit, q, s))(p, seg)
     assert int(got.diag["channel_overflow"]) == 0
-    for f in ("edep", "pe", "time"):
-        np.testing.assert_array_equal(np.asarray(getattr(got, f)), np.asarray(getattr(ref, f)))
     rtol = 1e-12 if dtype == jnp.float64 else 1e-5
+    exact = jax.default_backend() == "cpu"                # elsewhere the scatter-add order (atomics) may differ
+    for f in ("edep", "pe", "time"):
+        np.testing.assert_allclose(np.asarray(getattr(got, f)), np.asarray(getattr(ref, f)), rtol=0 if exact else rtol,
+                                   atol=0 if exact else rtol * float(np.abs(np.asarray(getattr(ref, f))).max()))
     for f in ("adc", "p_hit"):
         np.testing.assert_allclose(np.asarray(getattr(got, f)), np.asarray(getattr(ref, f)), rtol=rtol, atol=0)
     small = ds.Detector(GEOM, replace(det.settings, channel_capacity=n // 2))

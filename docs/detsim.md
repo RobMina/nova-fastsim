@@ -68,8 +68,8 @@ detection term) and never differentiate the sampled chain, following the hep-sim
 
 - `Settings.segment_capacity` (default 0 = off): the sampled path keeps at most this many segment rows per event, the
   ones that carry energy, before the cell overlaps are computed. Rows without energy add exact zeros, so the response
-  is unchanged while nothing is dropped; `diag["capacity_overflow"]` counts dropped rows (their energy is lost) and
-  must be 0. Not used for the expected (mean) deposits.
+  is unchanged while nothing is dropped; `diag["capacity_overflow"]` counts dropped rows (`diag["e_dropped"]`: their
+  energy, which is lost) and must be 0. Not used for the expected (mean) deposits.
 - `Settings.channel_capacity` (default 0 = off): the expected front end is evaluated only on the lit channels (charge
   above zero after the board coupling), at most this many per event; every other channel gets the value of a
   zero-charge channel, which does not depend on the time. `diag["channel_overflow"]` counts lit channels beyond the

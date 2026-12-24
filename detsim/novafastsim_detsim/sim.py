@@ -37,7 +37,8 @@ class Response(NamedTuple):
     time: object    # ns, light-weighted mean arrival
     adc: object     # expected DCS peak
     p_hit: object   # probability that the cell is read out
-    diag: dict      # e_total, e_scint, e_inert, e_absorber, e_outside, overflow
+    diag: dict      # e_total, e_scint, e_inert, e_absorber, e_outside, overflow; with the opt-in capacities also
+                    # capacity_overflow and e_dropped (Settings.segment_capacity), channel_overflow (channel_capacity)
 
 
 class Hits(NamedTuple):
@@ -80,7 +81,10 @@ def accumulate(det: Detector, params, seg: deposits.Segments, blocks=None, capac
     cap = det.settings.segment_capacity if capacity is None else capacity
     e_total = jnp.sum(jnp.where(seg.mask, seg.edep, 0.0))
     if cap > 0:
-        seg, dropped = compact(seg, cap)
+        if cap < seg.edep.shape[0]:
+            seg, dropped, e_dropped = compact(seg, cap)
+        else:                                   # nothing can be dropped: rows without energy add exact zeros
+            dropped, e_dropped = jnp.asarray(0, jnp.int32), jnp.zeros((), e_total.dtype)
         blocks = None
     S = seg.edep.shape[0]
     blocks = ((S, None),) if blocks is None else tuple(blocks)
@@ -146,6 +150,7 @@ def accumulate(det: Detector, params, seg: deposits.Segments, blocks=None, capac
     )
     if cap > 0:
         diag["capacity_overflow"] = dropped
+        diag["e_dropped"] = e_dropped
     if det.settings.channel_capacity > 0:
         diag["channel_overflow"] = ch_over
     return Response(edep, evis, pe, time, adc, p_hit, diag)
@@ -173,16 +178,19 @@ def expected_lit(pe, time, ap, ro, groups, cap: int):
 
 
 def compact(seg: deposits.Segments, cap: int):
-    """``(Segments [cap], dropped)``: the rows that carry energy (``mask`` and ``edep != 0``), in their order, padded
-    with empty rows; ``dropped`` counts the rows beyond ``cap`` (their energy is lost). Rows without energy add exact
-    zeros to every output, so with ``dropped == 0`` the response is the one of all rows."""
+    """``(Segments [cap], dropped, e_dropped)``: the rows that carry energy (``mask`` and ``edep != 0``), in their
+    order, padded with empty rows; ``dropped`` counts the rows beyond ``cap`` and ``e_dropped`` is their energy (lost).
+    Rows without energy add exact zeros to every output, so with ``dropped == 0`` the response is the one of all
+    rows."""
     keep = seg.mask & (seg.edep != 0)
     n = jnp.sum(keep.astype(jnp.int32))
+    beyond = keep & (jnp.cumsum(keep.astype(jnp.int32)) > cap)
+    e_dropped = jnp.sum(jnp.where(beyond, seg.edep, 0.0))
     (idx,) = jnp.nonzero(keep, size=cap, fill_value=0)
     valid = jnp.arange(cap) < n
     rows = deposits.Segments(*(x[idx] for x in seg))
     rows = rows._replace(edep=jnp.where(valid, rows.edep, 0.0), mask=rows.mask & valid)
-    return rows, jnp.maximum(n - cap, 0)
+    return rows, jnp.maximum(n - cap, 0), e_dropped
 
 
 @partial(jax.jit, static_argnums=0)
