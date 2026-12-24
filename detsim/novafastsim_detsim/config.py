@@ -206,6 +206,9 @@ class Settings:
     photon_steps: int = 96    # points of a photon's path grid
     photon_step: float = 2.5  # cm between photon path points
     max_segment: float = 15.0  # cm; sets the plane and cell windows of the geometry
+    block_windows: bool = False  # smaller plane/cell windows for blocks of short sampled segments (round-off only)
+    segment_capacity: int = 0  # rows per sampled event kept for the geometry after dropping empty ones (0 = all)
+    channel_capacity: int = 0  # lit channels per event given the expected front-end response (0 = all channels)
     apd_group: int = 0        # cells per plane that share an APD / front-end board (crosstalk groups; 0 = none)
     n_samples: int = 8        # readout samples after the hit
     tick: float = 125.0       # ns per readout sample

@@ -606,8 +606,17 @@ def _shower_photon_segments(det: Detector, params, tables, photons: Particles, k
     k_c, k_e = jax.random.split(key)
     ge = photon_conversions(det, params, _flat_particles(photons), k_c)
     det_e = replace(det, settings=replace(s_, subcritical_tracks=True))
-    return _step(det_e, params, tables, ge, k_e, n=s_.secondary_steps or None,
-                 step=s_.secondary_step if s_.secondary_steps else None)[0]
+    return _step(det_e, params, tables, ge, k_e, n=s_.secondary_steps or None, step=_secondary_step(s_))[0]
+
+
+def _secondary_step(s_):
+    """cm per step of secondary electrons (None: the primary stepping)."""
+    return s_.secondary_step if s_.secondary_steps else None
+
+
+def _step_len(s_, step=None):
+    """The longest segment (cm) of a stepped or mean track with ``step`` cm per step (default the primary stepping)."""
+    return s_.track_step if step is None else step
 
 
 def stochastic_segments(det: Detector, params, p: Particles, prof: Profile, key, e_taken=None) -> Segments:
@@ -692,36 +701,73 @@ def _flatten(*segs: Segments) -> Segments:
     return Segments(*(cat(*parts) for parts in zip(*segs)))
 
 
+def _flatten_blocks(parts) -> tuple[Segments, tuple]:
+    """``(Segments [S], blocks)`` of parts ``[(Segments, max_len or None), ...]``: the segments as :func:`_flatten`
+    and, per part in order, ``(rows, max_len)`` (the longest segment of the part in cm; None if not bounded below
+    ``Settings.max_segment``), for :func:`novafastsim_detsim.sim.accumulate`."""
+    segs = [s for s, _ in parts]
+    blocks = tuple((int(np.prod(s.edep.shape)), L) for s, L in parts)
+    return _flatten(*segs), blocks
+
+
+def _expected_parts(det: Detector, params, tables, p: Particles) -> list:
+    s_ = det.settings
+    parts = [(track_segments(det, params, tables, p), _step_len(s_)), (shower_segments(det, params, p), None)]
+    if s_.track_stoch:
+        mk, scale = mean_michel(det, params, tables, p)
+        parts.append((shower_segments(det, params, mk, scale=scale), None))       # zero for sub-critical electrons
+        if s_.subcritical_tracks:
+            parts.append((track_segments(det, params, tables, mk, scale=scale), _step_len(s_)))
+    return parts
+
+
 def from_particles(det: Detector, params, tables, p: Particles) -> Segments:
     """All segments of one event's mean deposits, flattened to ``[S]``; with ``Settings.track_stoch`` the mean
     Michel deposits of stopping muons too."""
-    parts = [track_segments(det, params, tables, p), shower_segments(det, params, p)]
-    if det.settings.track_stoch:
-        mk, scale = mean_michel(det, params, tables, p)
-        parts.append(shower_segments(det, params, mk, scale=scale))       # zero for sub-critical electrons
-        if det.settings.subcritical_tracks:
-            parts.append(track_segments(det, params, tables, mk, scale=scale))
-    return _flatten(*parts)
+    return _flatten_blocks(_expected_parts(det, params, tables, p))[0]
+
+
+def _sampled_shower_parts(det, params, p, key, tables=None):
+    s_ = det.settings
+    if s_.n_stoch <= 0:
+        return [(shower_segments(det, params, p), None)]
+    k_t, k_s = jax.random.split(key)
+    noise = params["stoch_tmax_sigma"] * jax.random.normal(k_t, p.pdg.shape, p.vertex.dtype)
+    prof = shower_profile(det, params, p, noise)
+    smooth = shower_segments(det, params, p, prof, scale=jnp.broadcast_to(1.0 - params["stoch_frac"], p.pdg.shape))
+    if s_.n_shower_photons <= 0:
+        return [(smooth, None), (stochastic_segments(det, params, p, prof, key=k_s), None)]
+    if tables is None:
+        raise ValueError("Settings.n_shower_photons needs the range tables")
+    k_g, k_c = jax.random.split(jax.random.fold_in(key, 404))
+    photons, e_g = shower_photons(det, params, p, prof, k_g)
+    return [(smooth, None), (stochastic_segments(det, params, p, prof, key=k_s, e_taken=e_g), None),
+            (_shower_photon_segments(det, params, tables, photons, k_c), _step_len(s_, _secondary_step(s_)))]
 
 
 def _sampled_showers(det, params, p, key, tables=None):
     """Shower segments of one draw: the stochastic tier with ``Settings.n_stoch > 0``, else the mean showers; with
     ``Settings.n_shower_photons > 0`` (needs ``tables``) also the electrons of the showers' transported photons, whose
     energy is taken from the pieces (own random stream, so the other draws are unchanged)."""
-    if det.settings.n_stoch <= 0:
-        return [shower_segments(det, params, p)]
-    k_t, k_s = jax.random.split(key)
-    noise = params["stoch_tmax_sigma"] * jax.random.normal(k_t, p.pdg.shape, p.vertex.dtype)
-    prof = shower_profile(det, params, p, noise)
-    smooth = shower_segments(det, params, p, prof, scale=jnp.broadcast_to(1.0 - params["stoch_frac"], p.pdg.shape))
-    if det.settings.n_shower_photons <= 0:
-        return [smooth, stochastic_segments(det, params, p, prof, key=k_s)]
-    if tables is None:
-        raise ValueError("Settings.n_shower_photons needs the range tables")
-    k_g, k_c = jax.random.split(jax.random.fold_in(key, 404))
-    photons, e_g = shower_photons(det, params, p, prof, k_g)
-    return [smooth, stochastic_segments(det, params, p, prof, key=k_s, e_taken=e_g),
-            _shower_photon_segments(det, params, tables, photons, k_c)]
+    return [s for s, _ in _sampled_shower_parts(det, params, p, key, tables)]
+
+
+def _sampled_parts(det: Detector, params, tables, p: Particles, key) -> list:
+    s_ = det.settings
+    if not s_.track_stoch:            # the key is used exactly as before the stepped tracks existed
+        return [(track_segments(det, params, tables, p), _step_len(s_)),
+                *_sampled_shower_parts(det, params, p, key, tables)]
+    if s_.n_delta > 0 or s_.n_brem > 0:   # delta rays and photons (study MU2)
+        return sum(_secondary_parts(det, params, tables, p, key).values(), [])
+    k_sh, k_tr, k_mi = jax.random.split(key, 3)
+    tr, michel = stepped_tracks(det, params, tables, p, k_tr)
+    if not s_.subcritical_tracks:
+        return [(tr, _step_len(s_)), *_sampled_shower_parts(det, params, p, k_sh, tables),
+                *_sampled_shower_parts(det, params, michel, k_mi, tables)]
+    k_mi, k_mt = jax.random.split(k_mi)                      # sub-critical Michel electrons are stepped tracks
+    tr_mi, _ = stepped_tracks(det, params, tables, michel, k_mt)
+    return [(tr, _step_len(s_)), (tr_mi, _step_len(s_)), *_sampled_shower_parts(det, params, p, k_sh, tables),
+            *_sampled_shower_parts(det, params, michel, k_mi, tables)]
 
 
 def sampled_from_particles(det: Detector, params, tables, p: Particles, key) -> Segments:
@@ -730,19 +776,12 @@ def sampled_from_particles(det: Detector, params, tables, p: Particles, key) -> 
     (:func:`stochastic_segments`) and the rest in the mean shower. Tracks (``Settings.track_stoch``): stepped with
     straggling and scattering, and muons that stop decay at rest (:func:`stepped_tracks`); otherwise the mean
     tracks."""
-    if not det.settings.track_stoch:            # the key is used exactly as before the stepped tracks existed
-        return _flatten(track_segments(det, params, tables, p), *_sampled_showers(det, params, p, key, tables))
-    if det.settings.n_delta > 0 or det.settings.n_brem > 0:   # delta rays and photons (study MU2)
-        return _flatten(*sum(_secondaries(det, params, tables, p, key).values(), []))
-    k_sh, k_tr, k_mi = jax.random.split(key, 3)
-    tr, michel = stepped_tracks(det, params, tables, p, k_tr)
-    if not det.settings.subcritical_tracks:
-        return _flatten(tr, *_sampled_showers(det, params, p, k_sh, tables),
-                        *_sampled_showers(det, params, michel, k_mi, tables))
-    k_mi, k_mt = jax.random.split(k_mi)                      # sub-critical Michel electrons are stepped tracks
-    tr_mi, _ = stepped_tracks(det, params, tables, michel, k_mt)
-    return _flatten(tr, tr_mi, *_sampled_showers(det, params, p, k_sh, tables),
-                    *_sampled_showers(det, params, michel, k_mi, tables))
+    return _flatten_blocks(_sampled_parts(det, params, tables, p, key))[0]
+
+
+def sampled_blocks(det: Detector, params, tables, p: Particles, key) -> tuple[Segments, tuple]:
+    """:func:`sampled_from_particles` and its blocks (see :func:`_flatten_blocks`)."""
+    return _flatten_blocks(_sampled_parts(det, params, tables, p, key))
 
 
 def _flat_particles(p: Particles) -> Particles:
@@ -762,6 +801,11 @@ def _secondaries(det: Detector, params, tables, p: Particles, key) -> dict:
     ``Settings.n_brem``), keyed by origin: the primary tracks and showers (their keys as without these switches), the
     secondary electrons (Michel and delta rays: stepped with ``secondary_steps``, showers above E_c) and the electrons
     of the photons' first interactions. Returns a dict of lists."""
+    return {k: [s for s, _ in v] for k, v in _secondary_parts(det, params, tables, p, key).items()}
+
+
+def _secondary_parts(det: Detector, params, tables, p: Particles, key) -> dict:
+    """:func:`_secondaries` with each part's longest segment (``[(Segments, max_len or None), ...]`` per origin)."""
     s_ = det.settings
     if not s_.subcritical_tracks:
         raise ValueError("Settings.n_delta and n_brem need Settings.subcritical_tracks")
@@ -784,14 +828,15 @@ def _secondaries(det: Detector, params, tables, p: Particles, key) -> dict:
     idx = jnp.argsort(jnp.where(sup, -Tc, 1.0), axis=1)[:, : min(SHOWER_SLOTS, cand.pdg.shape[1])]
     pick = Particles(*(jnp.take_along_axis(x, idx[..., None] if x.ndim == 3 else idx, axis=1) for x in cand))
     pick = pick._replace(mask=jnp.take_along_axis(sup, idx, axis=1))
-    out = {"primary": [tr, *_sampled_showers(det, params, p, k_sh, tables)],
-           "michel": [_rows(tr_s, slice(0, nm))],
-           "delta": [*_sampled_showers(det, params, _flat_particles(pick), k_mi, tables)], "photon": []}
+    ls = _step_len(s_, hs)
+    out = {"primary": [(tr, _step_len(s_)), *_sampled_shower_parts(det, params, p, k_sh, tables)],
+           "michel": [(_rows(tr_s, slice(0, nm)), ls)],
+           "delta": [*_sampled_shower_parts(det, params, _flat_particles(pick), k_mi, tables)], "photon": []}
     if deltas is not None:
-        out["delta"].insert(0, _rows(tr_s, slice(nm, None)))
+        out["delta"].insert(0, (_rows(tr_s, slice(nm, None)), ls))
     if s_.n_brem > 0:
         ph = [_flat_particles(x) for x in (ph1, ph2)]
         k_c, k_e = jax.random.split(jax.random.fold_in(key, 303))
         ge = photon_conversions(det, params, _cat_particles(*ph), k_c)
-        out["photon"] = [_step(det, params, tables, ge, k_e, n=ns, step=hs)[0]]
+        out["photon"] = [(_step(det, params, tables, ge, k_e, n=ns, step=hs)[0], ls)]
     return out

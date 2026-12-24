@@ -37,7 +37,8 @@ class Response(NamedTuple):
     time: object    # ns, light-weighted mean arrival
     adc: object     # expected DCS peak
     p_hit: object   # probability that the cell is read out
-    diag: dict      # e_total, e_scint, e_inert, e_absorber, e_outside, overflow
+    diag: dict      # e_total, e_scint, e_inert, e_absorber, e_outside, overflow; with the opt-in capacities also
+                    # capacity_overflow and e_dropped (Settings.segment_capacity), channel_overflow (channel_capacity)
 
 
 class Hits(NamedTuple):
@@ -69,61 +70,135 @@ def apd_groups(det: Detector):
     return jnp.asarray(np.arange(P)[:, None] * per + np.arange(C)[None, :] // n, jnp.int32)
 
 
-def accumulate(det: Detector, params, seg: deposits.Segments) -> Response:
-    """Segments to the expected per-cell response."""
+def accumulate(det: Detector, params, seg: deposits.Segments, blocks=None, capacity=None) -> Response:
+    """Segments to the expected per-cell response. ``blocks`` (static, from ``deposits.sampled_blocks``; used by
+    :func:`sampled_deposits` with ``Settings.block_windows``): consecutive row counts of ``seg`` and the longest
+    segment of each in cm, so that blocks of short segments use smaller plane and cell windows (the same overlaps, up
+    to round-off in the sums over a segment's pieces). With ``capacity`` (default ``Settings.segment_capacity``) the
+    rows without energy are dropped first (:func:`compact`) and the blocks are not used."""
     g = det.geometry
     P, C = g.n_planes, g.n_cells
-    pc = geometry.pieces(det, seg.p0, seg.p1)
-    l_scint = jnp.sum(pc.length, axis=-1)
-    l_inert = jnp.maximum(pc.len_box - l_scint, 0.0)
+    cap = det.settings.segment_capacity if capacity is None else capacity
+    e_total = jnp.sum(jnp.where(seg.mask, seg.edep, 0.0))
+    if cap > 0:
+        if cap < seg.edep.shape[0]:
+            seg, dropped, e_dropped = compact(seg, cap)
+        else:                                   # nothing can be dropped: rows without energy add exact zeros
+            dropped, e_dropped = jnp.asarray(0, jnp.int32), jnp.zeros((), e_total.dtype)
+        blocks = None
+    S = seg.edep.shape[0]
+    blocks = ((S, None),) if blocks is None else tuple(blocks)
+    if sum(n for n, _ in blocks) != S:
+        raise ValueError(f"blocks cover {sum(n for n, _ in blocks)} rows, the segments have {S}")
     rs = params["rho_scint"]
-    ri = params["rho_inert"] * params["stop_inert"] * jnp.where(seg.kind != deposits.TRACK,
-                                                               params["shower_inert_scale"], 1.0)
     ra = params["rho_abs"] * params["stop_abs"]
-    denom = rs * l_scint + ri * l_inert + ra * pc.len_abs
-    has = (denom > 0) & seg.mask
-    e_unit = jnp.where(has, seg.edep / jnp.where(has, denom, 1.0), 0.0)        # MeV per scint-equivalent g/cm^2
-    e_piece = e_unit[:, None] * rs * pc.length
     if det.settings.quench_own_dedx:       # MU2f: the mean shower quenches at the scintillator's minimum ionisation
         sh_dedx = rs * params["stoch_dedx"] / params["rho_stop"]
     else:
         sh_dedx = params["shower_dedx"]
-    dedx = jnp.where(seg.kind == deposits.SHOWER, sh_dedx, e_unit * rs)          # MeV / cm; tracks and pieces: own
     opt, ap = config.optics(params), config.apd(params)
-    photons, delay = cell_light(e_piece, jnp.broadcast_to(dedx[:, None] / 10.0, e_piece.shape), pc.distance * 10.0,
-                                g.cell(), opt, params.get("optics_table"))
-    v_piece = e_piece / (1.0 + opt.birks_kb * dedx[:, None] / 10.0 + opt.birks_kc * (dedx[:, None] / 10.0) ** 2)
-    light = nova_apd.photoelectrons(photons, ap)
-    if "channel_eff" in params:
-        light = light * jnp.reshape(params["channel_eff"], (-1,))[pc.index]
-    t_piece = seg.t0[:, None] + (seg.t1 - seg.t0)[:, None] * pc.t_mid + delay
+    cols, segcols = [], []
+    start = 0
+    for n, max_len in blocks:
+        sb = deposits.Segments(*(x[start:start + n] for x in seg)) if len(blocks) > 1 else seg
+        start += n
+        pc = geometry.pieces(det, sb.p0, sb.p1, geometry.windows(det, max_len))
+        l_scint = jnp.sum(pc.length, axis=-1)
+        l_inert = jnp.maximum(pc.len_box - l_scint, 0.0)
+        ri = params["rho_inert"] * params["stop_inert"] * jnp.where(sb.kind != deposits.TRACK,
+                                                                   params["shower_inert_scale"], 1.0)
+        denom = rs * l_scint + ri * l_inert + ra * pc.len_abs
+        has = (denom > 0) & sb.mask
+        e_unit = jnp.where(has, sb.edep / jnp.where(has, denom, 1.0), 0.0)        # MeV per scint-equivalent g/cm^2
+        e_piece = e_unit[:, None] * rs * pc.length
+        dedx = jnp.where(sb.kind == deposits.SHOWER, sh_dedx, e_unit * rs)          # MeV / cm; tracks and pieces: own
+        photons, delay = cell_light(e_piece, jnp.broadcast_to(dedx[:, None] / 10.0, e_piece.shape),
+                                    pc.distance * 10.0, g.cell(), opt, params.get("optics_table"))
+        v_piece = e_piece / (1.0 + opt.birks_kb * dedx[:, None] / 10.0 + opt.birks_kc * (dedx[:, None] / 10.0) ** 2)
+        light = nova_apd.photoelectrons(photons, ap)
+        if "channel_eff" in params:
+            light = light * jnp.reshape(params["channel_eff"], (-1,))[pc.index]
+        t_piece = sb.t0[:, None] + (sb.t1 - sb.t0)[:, None] * pc.t_mid + delay
+        cols.append([pc.index, e_piece, v_piece, light, light * t_piece])
+        segcols.append([e_unit * ri * l_inert, e_unit * ra * pc.len_abs, has, pc.overflow])
 
-    idx = pc.index.reshape(-1)
+    def cat(xs):
+        return xs[0].reshape(-1) if len(xs) == 1 else jnp.concatenate([x.reshape(-1) for x in xs])
 
-    def scatter(v):
-        return jnp.zeros(P * C, v.dtype).at[idx].add(v.reshape(-1)).reshape(P, C)
+    idx = cat([c[0] for c in cols])
 
-    edep, evis, pe, pet = scatter(e_piece), scatter(v_piece), scatter(light), scatter(light * t_piece)
+    def scatter(k):
+        return jnp.zeros(P * C, cols[0][k].dtype).at[idx].add(cat([c[k] for c in cols])).reshape(P, C)
+
+    edep, evis, pe, pet = scatter(1), scatter(2), scatter(3), scatter(4)
     lit = pe > 0
     time = jnp.where(lit, pet / jnp.where(lit, pe, 1.0), 0.0)
-    adc, p_hit = nova_apd.expected(pe, time, ap, det.settings.readout(), apd_groups(det))
+    if det.settings.channel_capacity > 0:
+        adc, p_hit, ch_over = expected_lit(pe, time, ap, det.settings.readout(), apd_groups(det),
+                                           det.settings.channel_capacity)
+    else:
+        adc, p_hit = nova_apd.expected(pe, time, ap, det.settings.readout(), apd_groups(det))
     m = seg.mask
+    has = cat([c[2] for c in segcols])
     diag = dict(
-        e_total=jnp.sum(jnp.where(m, seg.edep, 0.0)),
+        e_total=e_total,
         e_scint=jnp.sum(edep),
-        e_inert=jnp.sum(e_unit * ri * l_inert),
-        e_absorber=jnp.sum(e_unit * ra * pc.len_abs),
+        e_inert=jnp.sum(cat([c[0] for c in segcols])),
+        e_absorber=jnp.sum(cat([c[1] for c in segcols])),
         e_outside=jnp.sum(jnp.where(m & ~has, seg.edep, 0.0)),
-        overflow=jnp.sum(m & pc.overflow & (seg.edep > 0)),
+        overflow=jnp.sum(m & cat([c[3] for c in segcols]) & (seg.edep > 0)),
     )
+    if cap > 0:
+        diag["capacity_overflow"] = dropped
+        diag["e_dropped"] = e_dropped
+    if det.settings.channel_capacity > 0:
+        diag["channel_overflow"] = ch_over
     return Response(edep, evis, pe, time, adc, p_hit, diag)
+
+
+def expected_lit(pe, time, ap, ro, groups, cap: int):
+    """``nova_apd.expected`` evaluated on the lit channels only (charge after the board coupling above zero, at most
+    ``cap``); every other channel has no charge, whose expected ADC and hit probability do not depend on the time,
+    so it gets the value of a zero-charge channel. Returns ``(adc, p_hit, overflow)``, ``overflow`` counting lit
+    channels beyond ``cap`` (they get the zero-charge values too)."""
+    q = nova_apd.coupled(pe, groups, ap).reshape(-1)
+    t = time.reshape(-1)
+    on = q > 0
+    n = jnp.sum(on.astype(jnp.int32))
+    (idx,) = jnp.nonzero(on, size=cap, fill_value=0)
+    valid = jnp.arange(cap) < n
+    a_l, p_l = nova_apd.expected(q[idx], t[idx], ap, ro, None)
+    a0, p0 = nova_apd.expected(jnp.zeros(1, q.dtype), jnp.zeros(1, q.dtype), ap, ro, None)
+    dest = jnp.where(valid, idx, q.shape[0])
+
+    def put(v, v0):
+        return jnp.broadcast_to(v0, q.shape).at[dest].set(v, mode="drop").reshape(pe.shape)
+
+    return put(a_l, a0), put(p_l, p0), jnp.maximum(n - cap, 0)
+
+
+def compact(seg: deposits.Segments, cap: int):
+    """``(Segments [cap], dropped, e_dropped)``: the rows that carry energy (``mask`` and ``edep != 0``), in their
+    order, padded with empty rows; ``dropped`` counts the rows beyond ``cap`` and ``e_dropped`` is their energy (lost).
+    Rows without energy add exact zeros to every output, so with ``dropped == 0`` the response is the one of all
+    rows."""
+    keep = seg.mask & (seg.edep != 0)
+    n = jnp.sum(keep.astype(jnp.int32))
+    beyond = keep & (jnp.cumsum(keep.astype(jnp.int32)) > cap)
+    e_dropped = jnp.sum(jnp.where(beyond, seg.edep, 0.0))
+    (idx,) = jnp.nonzero(keep, size=cap, fill_value=0)
+    valid = jnp.arange(cap) < n
+    rows = deposits.Segments(*(x[idx] for x in seg))
+    rows = rows._replace(edep=jnp.where(valid, rows.edep, 0.0), mask=rows.mask & valid)
+    return rows, jnp.maximum(n - cap, 0), e_dropped
 
 
 @partial(jax.jit, static_argnums=0)
 def expected(det: Detector, params, particles: Particles) -> Response:
-    """Expected response of one event (``particles`` ``[N]``)."""
+    """Expected response of one event (``particles`` ``[N]``). ``Settings.segment_capacity`` is not used: most rows of
+    the mean deposits carry energy."""
     seg = deposits.from_particles(det, params, tables(particles.vertex.dtype), particles)
-    return accumulate(det, params, seg)
+    return accumulate(det, params, seg, capacity=0)
 
 
 @partial(jax.jit, static_argnums=0)
@@ -132,8 +207,8 @@ def sampled_deposits(det: Detector, params, particles: Particles, key) -> Respon
     expected light of sampled showers, before the readout is sampled."""
     if det.settings.n_stoch <= 0 and not det.settings.track_stoch:
         raise ValueError("sampled_deposits needs Settings.n_stoch > 0 or Settings.track_stoch")
-    seg = deposits.sampled_from_particles(det, params, tables(particles.vertex.dtype), particles, key)
-    return accumulate(det, params, seg)
+    seg, blocks = deposits.sampled_blocks(det, params, tables(particles.vertex.dtype), particles, key)
+    return accumulate(det, params, seg, blocks if det.settings.block_windows else None)
 
 
 @partial(jax.jit, static_argnums=0)
