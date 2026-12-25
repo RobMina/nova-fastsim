@@ -56,6 +56,12 @@ def mixed(dtype):
                     [0.0, 0.0, ps]], dtype=dtype)
 
 
+def kinetic(p, i, m):
+    """The kinetic energy of particle ``i`` of ``p`` with mass ``m`` (MeV)."""
+    q = float(np.linalg.norm(np.asarray(p.momentum)[i]))
+    return float(np.sqrt(q * q + m * m) - m)
+
+
 def capped(primary=-1, secondary=-1, **kw):
     return ds.Detector(GEOM, replace(MU2.settings, primary_shower_capacity=primary,
                                      secondary_shower_capacity=secondary, **kw))
@@ -114,7 +120,7 @@ def test_showers_beyond_the_capacity_are_reported():
     diag = new_diag(jnp.float64)
     assert deposits._sampled_shower_parts(capped(0), p, pa, key, tabs, diag) == []
     assert int(diag["shower_overflow"]) == 2
-    np.testing.assert_allclose(float(diag["e_shower_dropped"]), 800.0 + k_gamma, rtol=1e-12)
+    np.testing.assert_allclose(float(diag["e_shower_dropped"]), kinetic(pa, 1, ME) + k_gamma, rtol=1e-12)
 
 
 @pytest.mark.parametrize("dtype,rtol", [(jnp.float64, 1e-9), (jnp.float32, 2e-3)])   # two jits: fusion round-off
@@ -172,7 +178,7 @@ def test_overflow_reaches_the_batch_diagnostics():
     r = jax.jit(lambda q, e, k: sim.sampled_deposits_batch(capped(0), q, e, k))(p, evs, jax.random.PRNGKey(5))
     over, lost = np.asarray(r.diag["shower_overflow"]), np.asarray(r.diag["e_shower_dropped"])
     assert over.shape == (2,) and (over == 1).all()
-    np.testing.assert_allclose(lost, 800.0, rtol=1e-12)
+    np.testing.assert_allclose(lost, kinetic(ev, 0, ME), rtol=1e-12)
 
 
 def test_capacity_keeps_the_gradients():
