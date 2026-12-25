@@ -19,8 +19,8 @@ split (deposit draw, cell response, readout sampling) and per-energy-group rates
 gives SU per hour (billing / 10) and SU per event. Paths come from the arguments; nothing site-specific is stored
 here. ``--check-out`` writes per-event summaries (same keys on every device) for ``compare``; ``--check-cells N`` adds
 the ``[P, C]`` hit arrays of the first N events. ``--settings key=value`` overrides ``Settings`` fields after the model
-is built (none by default); the capacity diagnostics (``capacity_overflow``, ``channel_overflow``, present only when
-the code reports them) are summed over the cold pass into ``diag_overflow``.
+is built (none by default); the capacity diagnostics (``capacity_overflow``, ``channel_overflow``,
+``photon_overflow``, present only when the code reports them) are summed over the cold pass into ``diag_overflow``.
 """
 from __future__ import annotations
 
@@ -42,7 +42,7 @@ import numpy as np  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 SUMMARY_KEYS = ("edep", "evis", "pe_exp", "n_hit", "pe_hit", "adc_hit")
-DIAG_KEYS = ("capacity_overflow", "channel_overflow")       # summed when the response reports them
+DIAG_KEYS = ("capacity_overflow", "channel_overflow", "photon_overflow")   # summed when the response reports them
 HIT_FIELDS = ("pe", "adc", "time", "hit")
 
 

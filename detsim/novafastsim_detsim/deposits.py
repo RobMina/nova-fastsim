@@ -20,6 +20,7 @@ model does not use carry zero energy, so shapes are fixed.
 
 from __future__ import annotations
 
+import numbers
 from dataclasses import replace
 from statistics import NormalDist
 from typing import NamedTuple
@@ -209,12 +210,21 @@ def _slots(key, N, K, dt):
     return tau, u
 
 
-def _step(det: Detector, params, tables, p: Particles, key, n=None, step=None, delta=False, brem=False):
+def _step_draws(key, n, N, dt):
+    """The normal draws of :func:`_step`: ``(scattering [n, N, 2], straggling [n, N])``."""
+    k_ms, k_st, _ = jax.random.split(key, 3)
+    return jax.random.normal(k_ms, (n, N, 2), dt), jax.random.normal(k_st, (n, N), dt)
+
+
+def _step(det: Detector, params, tables, p: Particles, key, n=None, step=None, delta=False, brem=False,
+          draws=None):
     """:func:`stepped_tracks` with options. ``n``/``step``: steps and cm per step (default the primary stepping).
     ``delta``: heavy tracks emit delta rays above ``Settings.delta_tcut`` into ``Settings.n_delta`` slots each.
     ``brem``: electron tracks lose energy by collisions (the collision-only table) and by bremsstrahlung photons
     above ``Settings.brem_kmin`` into ``Settings.n_brem`` slots each. Returns ``(Segments [N, n], michel [N],
-    deltas [N, n_delta] or None, photons [N, n_brem] or None)``; deltas are electrons, photons carry pdg 22."""
+    deltas [N, n_delta] or None, photons [N, n_brem] or None)``; deltas are electrons, photons carry pdg 22.
+    ``draws``: the scattering and straggling normals (:func:`_step_draws`), drawn from ``key`` when not given; only
+    without ``delta`` and ``brem``, whose slot draws depend on the number of tracks."""
     s_ = det.settings
     dt = p.vertex.dtype
     g = det.geometry
@@ -231,9 +241,13 @@ def _step(det: Detector, params, tables, p: Particles, key, n=None, step=None, d
     d0, pmag = _unit(p.momentum)
     T0 = jnp.sqrt(pmag * pmag + m * m) - m
     use = _track_use(det, params, p)
-    k_ms, k_st, k_mi = jax.random.split(key, 3)
-    Zms = jax.random.normal(k_ms, (n, N, 2), dt)
-    Zst = jax.random.normal(k_st, (n, N), dt)
+    k_mi = jax.random.split(key, 3)[2]
+    if draws is None:
+        Zms, Zst = _step_draws(key, n, N, dt)
+    elif delta or brem:
+        raise ValueError("_step: pre-drawn normals only without delta rays and bremsstrahlung")
+    else:
+        Zms, Zst = draws
     interp_R = jax.vmap(jnp.interp)
     xi_k = params["track_xi_scale"] * 0.1535 * 0.55
     Kd, Kb = (s_.n_delta if delta else 0), (s_.n_brem if brem else 0)
@@ -383,11 +397,12 @@ def _step(det: Detector, params, tables, p: Particles, key, n=None, step=None, d
     return seg, michel, deltas, photons
 
 
-def photon_conversions(det: Detector, params, ph: Particles, key) -> Particles:
+def photon_conversions(det: Detector, params, ph: Particles, key, e=None) -> Particles:
     """``[M]`` photons to electrons at their first interaction (``Settings.n_brem``): Klein-Nishina Compton on the
     scintillator-equivalent column's electrons plus pair production 7 / (9 X0) times a low-Z rise, along a straight
     path of ``photon_steps`` points ``photon_step`` cm apart; the whole photon energy goes to one electron along the
-    photon's direction. Photons that do not interact on the grid are masked (lost)."""
+    photon's direction. Photons that do not interact on the grid are masked (lost). ``e`` ``[M]``: the unit-exponential
+    depths, drawn from ``key`` when not given."""
     s_ = det.settings
     dt = ph.vertex.dtype
     g = det.geometry
@@ -402,7 +417,7 @@ def photon_conversions(det: Detector, params, ph: Particles, key) -> Particles:
     mu_c = N_AVOGADRO * DELTA_ZA * _klein_nishina(ks)                              # cm^2 / g
     f_pair = jnp.clip(jnp.log(ks / (2.0 * ME_MEV)) / float(np.log(1000.0 / (2.0 * ME_MEV))), 0.0, 1.0)
     depth = mu_c[:, None] * Xc + (7.0 / 9.0) * f_pair[:, None] * Xr + 1e-9 * s[None, :]
-    e = jax.random.exponential(key, k.shape, dt)
+    e = jax.random.exponential(key, k.shape, dt) if e is None else e
     s_int = jax.vmap(jnp.interp)(e, depth, jnp.broadcast_to(s, depth.shape))
     ok = ph.mask & (k > 0) & (e < depth[:, -1])
     pos = ph.vertex + s_int[:, None] * d
@@ -599,14 +614,49 @@ def shower_photons(det: Detector, params, p: Particles, prof: Profile, key):
     return photons, jnp.sum(kk, axis=-1)
 
 
-def _shower_photon_segments(det: Detector, params, tables, photons: Particles, key) -> Segments:
+def _shower_photon_segments(det: Detector, params, tables, photons: Particles, key, diag=None) -> Segments:
     """The electrons of the shower photons' first interactions (:func:`photon_conversions`), stepped as sub-critical
-    tracks with the secondary stepping (every one is below E_c)."""
+    tracks with the secondary stepping (every one is below E_c).
+
+    With ``Settings.photon_capacity`` C (0 < C < the photon slots of the call) only the first C live photons (``mask``,
+    in slot order) are searched for a conversion and stepped, with the random numbers of the full set, so a kept photon
+    gives exactly the segments it gives without the capacity and the dead slots give none. ``diag`` (dict, required
+    then) collects ``photon_overflow`` (live photons beyond C, lost) and ``e_photon_dropped`` (their energy, MeV)."""
     s_ = det.settings
     k_c, k_e = jax.random.split(key)
-    ge = photon_conversions(det, params, _flat_particles(photons), k_c)
+    flat = _flat_particles(photons)
     det_e = replace(det, settings=replace(s_, subcritical_tracks=True))
-    return _step(det_e, params, tables, ge, k_e, n=s_.secondary_steps or None, step=_secondary_step(s_))[0]
+    n, step = s_.secondary_steps or None, _secondary_step(s_)
+    M = flat.pdg.shape[0]
+    cap = _photon_capacity(s_)
+    if cap == 0 or cap >= M:
+        ge = photon_conversions(det, params, flat, k_c)
+        return _step(det_e, params, tables, ge, k_e, n=n, step=step)[0]
+    if diag is None:
+        raise ValueError("Settings.photon_capacity needs a diagnostics dict (use sampled_blocks_diag or "
+                         "sim.sampled_deposits), so that dropped photons are reported")
+    dt = flat.vertex.dtype
+    e = jax.random.exponential(k_c, (M,), dt)                  # the draws of all M slots, as without the capacity
+    zms, zst = _step_draws(k_e, n or s_.n_track, M, dt)
+    live = flat.mask
+    n_live = jnp.sum(live.astype(jnp.int32))
+    (idx,) = jnp.nonzero(live, size=cap, fill_value=0)
+    sub = Particles(*(x[idx] for x in flat))
+    sub = sub._replace(mask=sub.mask & (jnp.arange(cap) < n_live))
+    ge = photon_conversions(det, params, sub, k_c, e=e[idx])
+    seg = _step(det_e, params, tables, ge, k_e, n=n, step=step, draws=(zms[:, idx], zst[:, idx]))[0]
+    _, k = _unit(flat.momentum)
+    beyond = live & (jnp.cumsum(live.astype(jnp.int32)) > cap)
+    diag["photon_overflow"] = diag["photon_overflow"] + jnp.maximum(n_live - cap, 0)
+    diag["e_photon_dropped"] = diag["e_photon_dropped"] + jnp.sum(jnp.where(beyond, k, 0.0))
+    return seg
+
+
+def _photon_capacity(s_) -> int:
+    cap = s_.photon_capacity
+    if not isinstance(cap, numbers.Integral) or isinstance(cap, bool) or cap < 0:
+        raise ValueError(f"Settings.photon_capacity must be an integer >= 0, got {cap!r}")
+    return int(cap)
 
 
 def _secondary_step(s_):
@@ -727,7 +777,7 @@ def from_particles(det: Detector, params, tables, p: Particles) -> Segments:
     return _flatten_blocks(_expected_parts(det, params, tables, p))[0]
 
 
-def _sampled_shower_parts(det, params, p, key, tables=None):
+def _sampled_shower_parts(det, params, p, key, tables=None, diag=None):
     s_ = det.settings
     if s_.n_stoch <= 0:
         return [(shower_segments(det, params, p), None)]
@@ -742,7 +792,7 @@ def _sampled_shower_parts(det, params, p, key, tables=None):
     k_g, k_c = jax.random.split(jax.random.fold_in(key, 404))
     photons, e_g = shower_photons(det, params, p, prof, k_g)
     return [(smooth, None), (stochastic_segments(det, params, p, prof, key=k_s, e_taken=e_g), None),
-            (_shower_photon_segments(det, params, tables, photons, k_c), _step_len(s_, _secondary_step(s_)))]
+            (_shower_photon_segments(det, params, tables, photons, k_c, diag), _step_len(s_, _secondary_step(s_)))]
 
 
 def _sampled_showers(det, params, p, key, tables=None):
@@ -752,22 +802,22 @@ def _sampled_showers(det, params, p, key, tables=None):
     return [s for s, _ in _sampled_shower_parts(det, params, p, key, tables)]
 
 
-def _sampled_parts(det: Detector, params, tables, p: Particles, key) -> list:
+def _sampled_parts(det: Detector, params, tables, p: Particles, key, diag=None) -> list:
     s_ = det.settings
     if not s_.track_stoch:            # the key is used exactly as before the stepped tracks existed
         return [(track_segments(det, params, tables, p), _step_len(s_)),
-                *_sampled_shower_parts(det, params, p, key, tables)]
+                *_sampled_shower_parts(det, params, p, key, tables, diag)]
     if s_.n_delta > 0 or s_.n_brem > 0:   # delta rays and photons (study MU2)
-        return sum(_secondary_parts(det, params, tables, p, key).values(), [])
+        return sum(_secondary_parts(det, params, tables, p, key, diag).values(), [])
     k_sh, k_tr, k_mi = jax.random.split(key, 3)
     tr, michel = stepped_tracks(det, params, tables, p, k_tr)
     if not s_.subcritical_tracks:
-        return [(tr, _step_len(s_)), *_sampled_shower_parts(det, params, p, k_sh, tables),
-                *_sampled_shower_parts(det, params, michel, k_mi, tables)]
+        return [(tr, _step_len(s_)), *_sampled_shower_parts(det, params, p, k_sh, tables, diag),
+                *_sampled_shower_parts(det, params, michel, k_mi, tables, diag)]
     k_mi, k_mt = jax.random.split(k_mi)                      # sub-critical Michel electrons are stepped tracks
     tr_mi, _ = stepped_tracks(det, params, tables, michel, k_mt)
-    return [(tr, _step_len(s_)), (tr_mi, _step_len(s_)), *_sampled_shower_parts(det, params, p, k_sh, tables),
-            *_sampled_shower_parts(det, params, michel, k_mi, tables)]
+    return [(tr, _step_len(s_)), (tr_mi, _step_len(s_)), *_sampled_shower_parts(det, params, p, k_sh, tables, diag),
+            *_sampled_shower_parts(det, params, michel, k_mi, tables, diag)]
 
 
 def sampled_from_particles(det: Detector, params, tables, p: Particles, key) -> Segments:
@@ -782,6 +832,16 @@ def sampled_from_particles(det: Detector, params, tables, p: Particles, key) -> 
 def sampled_blocks(det: Detector, params, tables, p: Particles, key) -> tuple[Segments, tuple]:
     """:func:`sampled_from_particles` and its blocks (see :func:`_flatten_blocks`)."""
     return _flatten_blocks(_sampled_parts(det, params, tables, p, key))
+
+
+def sampled_blocks_diag(det: Detector, params, tables, p: Particles, key) -> tuple[Segments, tuple, dict]:
+    """:func:`sampled_blocks` and the deposit diagnostics: with ``Settings.photon_capacity`` > 0, ``photon_overflow``
+    and ``e_photon_dropped`` summed over the event's shower calls (see :func:`_shower_photon_segments`); else empty."""
+    diag = {}
+    if _photon_capacity(det.settings) > 0:
+        diag = {"photon_overflow": jnp.zeros((), jnp.int32), "e_photon_dropped": jnp.zeros((), p.vertex.dtype)}
+    seg, blocks = _flatten_blocks(_sampled_parts(det, params, tables, p, key, diag))
+    return seg, blocks, diag
 
 
 def _flat_particles(p: Particles) -> Particles:
@@ -804,7 +864,7 @@ def _secondaries(det: Detector, params, tables, p: Particles, key) -> dict:
     return {k: [s for s, _ in v] for k, v in _secondary_parts(det, params, tables, p, key).items()}
 
 
-def _secondary_parts(det: Detector, params, tables, p: Particles, key) -> dict:
+def _secondary_parts(det: Detector, params, tables, p: Particles, key, diag=None) -> dict:
     """:func:`_secondaries` with each part's longest segment (``[(Segments, max_len or None), ...]`` per origin)."""
     s_ = det.settings
     if not s_.subcritical_tracks:
@@ -829,9 +889,9 @@ def _secondary_parts(det: Detector, params, tables, p: Particles, key) -> dict:
     pick = Particles(*(jnp.take_along_axis(x, idx[..., None] if x.ndim == 3 else idx, axis=1) for x in cand))
     pick = pick._replace(mask=jnp.take_along_axis(sup, idx, axis=1))
     ls = _step_len(s_, hs)
-    out = {"primary": [(tr, _step_len(s_)), *_sampled_shower_parts(det, params, p, k_sh, tables)],
+    out = {"primary": [(tr, _step_len(s_)), *_sampled_shower_parts(det, params, p, k_sh, tables, diag)],
            "michel": [(_rows(tr_s, slice(0, nm)), ls)],
-           "delta": [*_sampled_shower_parts(det, params, _flat_particles(pick), k_mi, tables)], "photon": []}
+           "delta": [*_sampled_shower_parts(det, params, _flat_particles(pick), k_mi, tables, diag)], "photon": []}
     if deltas is not None:
         out["delta"].insert(0, (_rows(tr_s, slice(nm, None)), ls))
     if s_.n_brem > 0:

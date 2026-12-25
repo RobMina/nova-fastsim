@@ -74,6 +74,12 @@ detection term) and never differentiate the sampled chain, following the hep-sim
   above zero after the board coupling), at most this many per event; every other channel gets the value of a
   zero-charge channel, which does not depend on the time. `diag["channel_overflow"]` counts lit channels beyond the
   capacity and must be 0.
+- `Settings.photon_capacity` (default 0 = off; with `n_shower_photons` > 0): each shower call (the primary particles'
+  showers, the secondaries' showers) searches for a conversion and steps only the first this-many live shower
+  photons, with the random numbers of all its slots, so a kept photon gives exactly the segments it gives without the
+  capacity and the dead slots (non-showering particles, unused budget) give none. `diag["photon_overflow"]` counts
+  live photons beyond the capacity (`diag["e_photon_dropped"]`: their energy, which is lost) and must be 0. The
+  sampled path through `sim.sampled_deposits` only; the deposit functions refuse it without a diagnostics dict.
 - `Settings.block_windows` (default off): blocks of segments known to be short use smaller plane and cell windows
   (the same overlaps up to round-off in the sums over a segment's pieces).
 
