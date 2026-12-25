@@ -51,6 +51,19 @@ class Hits(NamedTuple):
     hit: object
 
 
+class SparseHits(NamedTuple):
+    """The read-out channels of one event in fixed-size arrays ``[cap]`` (:func:`sparse_hits`): ``index`` the flat
+    channel ``plane * n_cells + cell`` (``-1`` in the padding), ``pe``, ``adc`` and ``time`` (0 in the padding), ``n``
+    the number of read-out channels and ``overflow`` those beyond ``cap`` (not returned)."""
+
+    index: object
+    pe: object
+    adc: object
+    time: object
+    n: object
+    overflow: object
+
+
 @lru_cache(maxsize=None)
 def _tables_np():
     return _range_tables()
@@ -223,6 +236,46 @@ def sampled(det: Detector, params, particles: Particles, key) -> tuple[Response,
     else:
         r = expected(det, params, particles)
     return r, Hits(*nova_apd.sample(key, r.pe, r.time, config.apd(params), det.settings.readout(), apd_groups(det)))
+
+
+def sparse_hits(h: Hits, cap: int) -> SparseHits:
+    """The read-out channels of one event (``h.hit``), in channel order, compacted on the device to ``cap`` slots: a
+    batch then copies ``cap`` values per field to the host instead of every channel. Channels that are not read out
+    are dropped (their sampled charge too); ``overflow`` counts read-out channels beyond ``cap`` and must be 0."""
+    if cap <= 0:
+        raise ValueError("sparse_hits needs cap > 0")
+    on = h.hit.reshape(-1).astype(bool)
+    n = jnp.sum(on.astype(jnp.int32))
+    (idx,) = jnp.nonzero(on, size=cap, fill_value=0)
+    valid = jnp.arange(cap) < n
+
+    def take(x):
+        v = x.reshape(-1)[idx]
+        return jnp.where(valid, v, jnp.zeros((), v.dtype))
+
+    return SparseHits(jnp.where(valid, idx, -1).astype(jnp.int32), take(h.pe), take(h.adc), take(h.time), n,
+                      jnp.maximum(n - cap, 0))
+
+
+def dense_hits(s: SparseHits, shape) -> Hits:
+    """Host-side inverse of :func:`sparse_hits` (NumPy): ``Hits`` of ``shape`` ``(n_planes, n_cells)`` with any
+    leading batch axes of ``s``; channels not read out (or beyond the capacity) are 0."""
+    index = np.asarray(s.index)
+    lead = index.shape[:-1]
+    flat = index.reshape(-1, index.shape[-1])
+    size = int(np.prod(shape))
+    ok = flat >= 0
+    rows = np.broadcast_to(np.arange(flat.shape[0])[:, None], flat.shape)[ok]
+    cols = flat[ok]
+    out = {}
+    for f in ("pe", "adc", "time"):
+        v = np.asarray(getattr(s, f)).reshape(flat.shape)
+        d = np.zeros((flat.shape[0], size), v.dtype)
+        d[rows, cols] = v[ok]
+        out[f] = d.reshape(*lead, *shape)
+    hit = np.zeros((flat.shape[0], size), bool)
+    hit[rows, cols] = True
+    return Hits(out["pe"], out["adc"], out["time"], hit.reshape(*lead, *shape))
 
 
 def sampled_deposits_batch(det: Detector, params, particles: Particles, key) -> Response:

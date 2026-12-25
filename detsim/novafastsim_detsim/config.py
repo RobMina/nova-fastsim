@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import math
+import numbers
 from dataclasses import asdict, dataclass, field, fields, replace
 
 from scintfibrefastsim.backends.nova_apd import NOVA_APD, APDParams, Readout
@@ -210,10 +211,16 @@ class Settings:
     segment_capacity: int = 0  # rows per sampled event kept for the geometry after dropping empty ones (0 = all)
     photon_capacity: int = 0  # live shower photons per shower call searched and stepped (0 = all; the others lost)
     channel_capacity: int = 0  # lit channels per event given the expected front-end response (0 = all channels)
+    scan_unroll: int = 1      # track steps per iteration of the stepping scans (fewer, fatter loop steps; round-off only)
     apd_group: int = 0        # cells per plane that share an APD / front-end board (crosstalk groups; 0 = none)
     n_samples: int = 8        # readout samples after the hit
     tick: float = 125.0       # ns per readout sample
     dcs_lag: int = 3          # dual-correlated-sampling lag in samples
+
+    def __post_init__(self):
+        k = self.scan_unroll
+        if isinstance(k, bool) or not isinstance(k, numbers.Integral) or k < 1:     # True would mean a full unroll to JAX
+            raise ValueError(f"Settings.scan_unroll must be an integer >= 1, got {k!r}")
 
     def readout(self) -> Readout:
         return Readout(n_samples=self.n_samples, tick=self.tick, dcs_lag=self.dcs_lag)

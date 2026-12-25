@@ -82,6 +82,9 @@ detection term) and never differentiate the sampled chain, following the hep-sim
   sampled path through `sim.sampled_deposits` only; the deposit functions refuse it without a diagnostics dict.
 - `Settings.block_windows` (default off): blocks of segments known to be short use smaller plane and cell windows
   (the same overlaps up to round-off in the sums over a segment's pieces).
+- `Settings.scan_unroll` (default 1): the stepping scans (tracks, secondary and photon electrons) run this many steps
+  per loop iteration, so the compiler can fuse across steps and a batch launches fewer kernels. The steps, their
+  random numbers and their order are the same; results agree up to round-off, gradients included.
 
 The cell lookup inside a plane is a binary search over the cell edges; it gives the same cells as the comparison it
 replaces (tested, ties and NaN included). The capacities keep the gradients (tested). Size them from the overflow
