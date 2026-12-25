@@ -38,7 +38,8 @@ class Response(NamedTuple):
     adc: object     # expected DCS peak
     p_hit: object   # probability that the cell is read out
     diag: dict      # e_total, e_scint, e_inert, e_absorber, e_outside, overflow; with the opt-in capacities also
-                    # capacity_overflow and e_dropped (Settings.segment_capacity), channel_overflow (channel_capacity)
+                    # capacity_overflow and e_dropped (Settings.segment_capacity), channel_overflow (channel_capacity),
+                    # photon_overflow and e_photon_dropped (photon_capacity, sampled path)
 
 
 class Hits(NamedTuple):
@@ -220,8 +221,9 @@ def sampled_deposits(det: Detector, params, particles: Particles, key) -> Respon
     expected light of sampled showers, before the readout is sampled."""
     if det.settings.n_stoch <= 0 and not det.settings.track_stoch:
         raise ValueError("sampled_deposits needs Settings.n_stoch > 0 or Settings.track_stoch")
-    seg, blocks = deposits.sampled_blocks(det, params, tables(particles.vertex.dtype), particles, key)
-    return accumulate(det, params, seg, blocks if det.settings.block_windows else None)
+    seg, blocks, extra = deposits.sampled_blocks_diag(det, params, tables(particles.vertex.dtype), particles, key)
+    r = accumulate(det, params, seg, blocks if det.settings.block_windows else None)
+    return r._replace(diag={**r.diag, **extra}) if extra else r
 
 
 @partial(jax.jit, static_argnums=0)

@@ -20,8 +20,8 @@ split (deposit draw, cell response, readout sampling) and per-energy-group rates
 gives SU per hour (billing / 10) and SU per event. Paths come from the arguments; nothing site-specific is stored
 here. ``--check-out`` writes per-event summaries (same keys on every device) for ``compare``; ``--check-cells N`` adds
 the ``[P, C]`` hit arrays of the first N events. ``--settings key=value`` overrides ``Settings`` fields after the model
-is built (none by default); the capacity diagnostics (``capacity_overflow``, ``channel_overflow``, present only when
-the code reports them) are summed over the cold pass into ``diag_overflow``.
+is built (none by default); the capacity diagnostics (``capacity_overflow``, ``channel_overflow``,
+``photon_overflow``, present only when the code reports them) are summed over the cold pass into ``diag_overflow``.
 
 Fetch modes: ``hits`` copies the four ``[P, C]`` hit arrays of every batch to the host; ``sparse`` compacts the
 read-out channels on the device first (``sim.sparse_hits``, ``--hit-capacity`` slots per event; ``hit_overflow``, the
@@ -56,7 +56,7 @@ import numpy as np  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 SUMMARY_KEYS = ("edep", "evis", "pe_exp", "n_hit", "pe_hit", "adc_hit")
-DIAG_KEYS = ("capacity_overflow", "channel_overflow", "hit_overflow")   # summed when the chain reports them
+DIAG_KEYS = ("capacity_overflow", "channel_overflow", "photon_overflow", "hit_overflow")   # summed when reported
 HIT_FIELDS = ("pe", "adc", "time", "hit")
 
 
@@ -175,7 +175,7 @@ def make_fns(det, params_dev, stage, hit_capacity=0):
         return h, s
 
     def deposits_one(p, k):
-        seg = deposits.sampled_from_particles(det, params_dev, sim.tables(p.vertex.dtype), p, k)
+        seg = deposits.sampled_blocks_diag(det, params_dev, sim.tables(p.vertex.dtype), p, k)[0]   # any capacity
         m = seg.mask
         return (jnp.where(m, seg.edep, 0).sum() + jnp.where(m[:, None], seg.p0 + seg.p1, 0).sum()
                 + jnp.where(m, seg.t0 + seg.t1, 0).sum())
