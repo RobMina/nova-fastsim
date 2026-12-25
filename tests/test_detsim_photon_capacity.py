@@ -137,6 +137,7 @@ def test_overflow_reaches_the_batch_diagnostics():
 
 def test_capacity_keeps_the_gradients():
     p, ev, key = params(jnp.float64), event(jnp.float64), jax.random.PRNGKey(7)
+    p["stoch_gamma_frac"] = jnp.asarray(0.02, jnp.float64)   # a budget below the slots' energies: not saturated
     names = ("optics.yield_per_mev", "stoch_gamma_frac", "track_xi_scale")
 
     def f(theta, det):
