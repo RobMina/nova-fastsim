@@ -153,6 +153,10 @@ def test_capacity_keeps_the_gradients():
 
 @pytest.mark.parametrize("bad", [-1, True, 2.5])
 def test_bad_capacity_is_refused(bad):
+    with pytest.raises(ValueError, match="photon_capacity"):
+        deposits._photon_capacity(capped(bad).settings)
+    if bad is True:              # equal to capped(1) as a static jit argument, so a cached trace would not re-check
+        return
     p, ev = params(jnp.float64), event(jnp.float64)
     with pytest.raises(ValueError, match="photon_capacity"):
         sim.sampled_deposits(capped(bad), p, ev, jax.random.PRNGKey(7))

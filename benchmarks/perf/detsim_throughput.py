@@ -157,7 +157,7 @@ def make_fns(det, params_dev, stage):
         return h, summary(r, h)
 
     def deposits_one(p, k):
-        seg = deposits.sampled_from_particles(det, params_dev, sim.tables(p.vertex.dtype), p, k)
+        seg = deposits.sampled_blocks_diag(det, params_dev, sim.tables(p.vertex.dtype), p, k)[0]   # any capacity
         m = seg.mask
         return (jnp.where(m, seg.edep, 0).sum() + jnp.where(m[:, None], seg.p0 + seg.p1, 0).sum()
                 + jnp.where(m, seg.t0 + seg.t1, 0).sum())
