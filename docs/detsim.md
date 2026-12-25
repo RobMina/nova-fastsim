@@ -86,6 +86,11 @@ detection term) and never differentiate the sampled chain, following the hep-sim
   per loop iteration, so the compiler can fuse across steps and a batch launches fewer kernels. The steps, their
   random numbers and their order are the same; results agree up to round-off, gradients included.
 
+The random-number generator is JAX's default (`threefry2x32`); the chain also runs with `rbg`
+(`jax.config.update("jax_default_prng_impl", "rbg")`, or `--prng rbg` in the throughput harness), in both float
+types and with gradients (tested). It gives other random streams, so its events are statistically equivalent to the
+default's but not equal to them, event by event.
+
 The cell lookup inside a plane is a binary search over the cell edges; it gives the same cells as the comparison it
 replaces (tested, ties and NaN included). The capacities keep the gradients (tested). Size them from the overflow
 counters of a representative sample: a capacity that overflows loses energy or light.

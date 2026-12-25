@@ -10,7 +10,7 @@ models unchanged.
         --hepevt CHUNK.txt ... --dtype float32 float64 --batch 16 32 [--repeat 3] [--fetch hits|sparse|summary] \
         [--hit-capacity 1024] [--in-flight 2] [--device-inputs] \
         [--stages] [--check-out SUMMARY.npz --check-events 200 --check-cells 0] [--energy-groups 4] [--trace DIR] \
-        [--settings segment_capacity=2048 channel_capacity=1024]
+        [--settings segment_capacity=2048 channel_capacity=1024] [--prng rbg]
     python benchmarks/perf/detsim_throughput.py compare REF.npz TEST.npz [--rtol 1e-6]
 
 Per (dtype, batch) the record holds: compile time (lower + compile), cold first batch, cold first pass (compile +
@@ -20,7 +20,9 @@ split (deposit draw, cell response, readout sampling) and per-energy-group rates
 gives SU per hour (billing / 10) and SU per event. Paths come from the arguments; nothing site-specific is stored
 here. ``--check-out`` writes per-event summaries (same keys on every device) for ``compare``; ``--check-cells N`` adds
 the ``[P, C]`` hit arrays of the first N events. ``--settings key=value`` overrides ``Settings`` fields after the model
-is built (none by default); the capacity diagnostics (``capacity_overflow``, ``channel_overflow``,
+is built (none by default). ``--prng`` picks JAX's random-number generator (default: JAX's own default, which
+``JAX_DEFAULT_PRNG_IMPL`` can set); the record names the one used. Another generator gives other random streams, so
+its events are statistically equivalent but not equal to those of the default. The capacity diagnostics (``capacity_overflow``, ``channel_overflow``,
 ``photon_overflow``, present only when the code reports them) are summed over the cold pass into ``diag_overflow``.
 
 Fetch modes: ``hits`` copies the four ``[P, C]`` hit arrays of every batch to the host; ``sparse`` compacts the
@@ -317,6 +319,8 @@ def run_stage(fn, parts_host, order, b, seed, dtype, n_batches):
 def cmd_run(a):
     import jax
     jax.config.update("jax_enable_x64", True)
+    if a.prng:
+        jax.config.update("jax_default_prng_impl", a.prng)
     if a.cache_dir:
         jax.config.update("jax_compilation_cache_dir", a.cache_dir)
     import jax.numpy as jnp
@@ -352,7 +356,7 @@ def cmd_run(a):
            "events": {"files": [{"file": Path(p).name, "sha256": sha256(p)} for p in a.hepevt], "n": int(n),
                       "select": a.select, "particles_per_event": int(np.asarray(parts_host.pdg).shape[1]),
                       "energy_GeV_q": [float(x) for x in np.quantile(energy, [0, .5, .9, 1])]},
-           "seed": a.seed, "fetch": a.fetch, "hit_capacity": a.hit_capacity if a.fetch == "sparse" else None,
+           "seed": a.seed, "prng": str(jax.config.jax_default_prng_impl), "fetch": a.fetch, "hit_capacity": a.hit_capacity if a.fetch == "sparse" else None,
            "in_flight": a.in_flight, "device_inputs": bool(a.device_inputs),
            "t_import_s": t_import, "t_stage_s": t_stage, "runs": []}
     out = Path(a.out)
@@ -541,6 +545,8 @@ def main(argv=None):
     r.add_argument("--check-cells", type=int, default=0, help="also store the [P, C] hit arrays of the first N events")
     r.add_argument("--settings", nargs="*", default=[], metavar="KEY=VALUE",
                    help="override Settings fields after the model is built (default: none)")
+    r.add_argument("--prng", choices=("threefry2x32", "rbg"),
+                   help="JAX random-number generator (default: JAX's default); other streams, not other physics")
     r.add_argument("--trace", help="jax.profiler trace directory (first dtype and batch, four batches)")
     r.add_argument("--cache-dir", help="persistent JAX compilation cache (off by default: cold numbers stay cold)")
     c = sp.add_parser("compare")
