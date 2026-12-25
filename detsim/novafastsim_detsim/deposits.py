@@ -820,13 +820,35 @@ def from_particles(det: Detector, params, tables, p: Particles) -> Segments:
     return _flatten_blocks(_expected_parts(det, params, tables, p))[0]
 
 
+def _shower_dtype(s_, dt):
+    """The float type of the sampled showers in a run of float type ``dt`` (``Settings.shower_dtype``)."""
+    name = s_.shower_dtype
+    if name == "":
+        return dt
+    if name != "float32":
+        raise ValueError(f"Settings.shower_dtype must be '' (the run's float type) or 'float32', not {name!r}")
+    return jnp.float32 if dt == jnp.float64 else dt
+
+
+def _cast(tree, dt):
+    """``tree`` with its floating arrays in ``dt`` (other leaves unchanged; differentiable)."""
+    def one(x):
+        return x.astype(dt) if hasattr(x, "dtype") and jnp.issubdtype(x.dtype, jnp.floating) else x
+    return jax.tree_util.tree_map(one, tree)
+
+
 def _sampled_shower_parts(det, params, p, key, tables=None, diag=None, which="primary"):
     """The shower parts of one call on particles ``p`` ``[N]``. With the shower capacity C of ``which`` ("primary" or
     "secondary"; ``Settings.primary_shower_capacity`` / ``secondary_shower_capacity``, -1 = all) and C < N, only the
     first C showering particles (:func:`_shower_use`, in order) get a shower, with the random numbers they get without
     the capacity, so a kept shower gives exactly its segments and the others give none (C = 0: no shower parts).
     ``diag`` (dict, required then) collects ``shower_overflow`` (showering particles beyond C, lost) and
-    ``e_shower_dropped`` (their energy, MeV)."""
+    ``e_shower_dropped`` (their energy, MeV).
+
+    With ``Settings.shower_dtype = "float32"`` in a float64 run the showers of the call (draws, profiles, pieces,
+    photons and their electrons) are computed in float32, from the particles, parameters and tables cast to it, and
+    their segments come back in float64: the showers of a float32 run, inside a float64 run (an approximation: other
+    draws and float32 round-off). The capacity accounting stays in the run's float type."""
     s_ = det.settings
     N = p.pdg.shape[0]
     dt = p.vertex.dtype
@@ -851,6 +873,17 @@ def _sampled_shower_parts(det, params, p, key, tables=None, diag=None, which="pr
         q = q._replace(mask=q.mask & (jnp.arange(cap) < n_live))
     else:
         q = p
+    sdt = _shower_dtype(s_, dt)
+    if sdt != dt:
+        parts = _shower_parts(det, _cast(params, sdt), _cast(q, sdt), key, _cast(tables, sdt), diag, rows, N, sdt)
+        return [(_cast(seg, dt), step) for seg, step in parts]
+    return _shower_parts(det, params, q, key, tables, diag, rows, N, dt)
+
+
+def _shower_parts(det, params, q, key, tables, diag, rows, N, dt):
+    """The shower parts of particles ``q`` (the kept rows ``rows`` of the call's ``N``, or all of them with
+    ``rows`` None), with draws of float type ``dt``."""
+    s_ = det.settings
 
     def take(xs):                                  # the rows of the kept showers in draws of all N particles
         return xs if rows is None else [x[rows] for x in xs]
@@ -858,7 +891,7 @@ def _sampled_shower_parts(det, params, p, key, tables=None, diag=None, which="pr
     if s_.n_stoch <= 0:
         return [(shower_segments(det, params, q), None)]
     k_t, k_s = jax.random.split(key)
-    noise = take([params["stoch_tmax_sigma"] * jax.random.normal(k_t, p.pdg.shape, dt)])[0]
+    noise = take([params["stoch_tmax_sigma"] * jax.random.normal(k_t, (N,), dt)])[0]
     prof = shower_profile(det, params, q, noise)
     smooth = shower_segments(det, params, q, prof, scale=jnp.broadcast_to(1.0 - params["stoch_frac"], q.pdg.shape))
     u_st = take(_stoch_uniforms(s_, k_s, N, dt))
