@@ -346,7 +346,9 @@ def cmd_run(a):
                      "settings": {k: getattr(det.settings, k) for k in ("n_stoch", "n_shower_photons", "track_stoch",
                                                                         "n_delta", "n_brem", "apd_group",
                                                                         "block_windows", "segment_capacity",
-                                                                        "channel_capacity", "scan_unroll")
+                                                                        "channel_capacity", "photon_capacity",
+                                                                        "primary_shower_capacity",
+                                                                        "secondary_shower_capacity", "scan_unroll")
                                   if hasattr(det.settings, k)},
                      "settings_overrides": over,
                      "planes_cells": [det.geometry.n_planes, det.geometry.n_cells]},

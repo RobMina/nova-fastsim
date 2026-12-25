@@ -144,19 +144,68 @@ def test_capacity_keeps_the_response(dtype, rtol):
     every = sim.sampled_deposits(capped(2, 10 ** 6), p, ev, key)         # not below any call: no compaction
     assert int(every.diag["shower_overflow"]) == 0
     same(every, ref, exact=True)
-    sec = sim.sampled_deposits(capped(-1, 0), p, ev, key)                # the secondaries' showers, if any, dropped
-    n_sec = int(sec.diag["shower_overflow"])
-    if n_sec == 0:
-        same(sec, ref)
-    else:
-        assert float(sec.diag["e_shower_dropped"]) > 0.0
+    sec = sim.sampled_deposits(capped(-1, 0), p, ev, key)                # no secondary here reaches E_c
+    assert int(sec.diag["shower_overflow"]) == 0
+    same(sec, ref)
     seg = deposits.sampled_from_particles(MU2, p, sim.tables(dtype), ev, key)
     n = int(jnp.sum(seg.mask & (seg.edep != 0)))
-    alone = sim.sampled_deposits(ds.Detector(GEOM, replace(MU2.settings, segment_capacity=n + 64)), p, ev, key)
-    both = sim.sampled_deposits(capped(1, photon_capacity=96, segment_capacity=n + 64), p, ev, key)
-    assert int(both.diag["capacity_overflow"]) == 0 and int(both.diag["photon_overflow"]) == 0
-    assert int(both.diag["shower_overflow"]) == 0
+    # photon capacity 4, below the 64 slots of the one kept shower: the same live photons as with it alone
+    alone = sim.sampled_deposits(capped(-1, photon_capacity=4, segment_capacity=n + 64), p, ev, key)
+    both = sim.sampled_deposits(capped(1, photon_capacity=4, segment_capacity=n + 64), p, ev, key)
+    assert int(both.diag["capacity_overflow"]) == 0 and int(both.diag["shower_overflow"]) == 0
+    assert int(alone.diag["photon_overflow"]) > 0
+    assert int(both.diag["photon_overflow"]) == int(alone.diag["photon_overflow"])
+    np.testing.assert_allclose(float(both.diag["e_photon_dropped"]), float(alone.diag["e_photon_dropped"]), rtol=rtol)
     same(both, alone)
+
+
+@pytest.mark.parametrize("dtype,rtol", [(jnp.float64, 1e-12), (jnp.float32, 1e-5)])
+def test_kept_showers_and_photon_capacity(dtype, rtol):
+    """Both capacities in one call: the showers in rows 1 and 3 of five, and photon capacity below their slots."""
+    p, pa, key, tabs = params(dtype), mixed(dtype), jax.random.PRNGKey(9), sim.tables(dtype)
+    d0, d1 = new_diag(dtype), new_diag(dtype)
+    ref = deposits._sampled_shower_parts(capped(-1, photon_capacity=8), p, pa, key, tabs, d0)
+    got = deposits._sampled_shower_parts(capped(2, photon_capacity=8), p, pa, key, tabs, d1)
+    assert int(d0["photon_overflow"]) > 0 and int(d1["photon_overflow"]) == int(d0["photon_overflow"])
+    assert int(d1["shower_overflow"]) == 0
+    a, b = got[2][0], ref[2][0]                                           # the 8 kept photons' segments
+    assert a.edep.shape == b.edep.shape and float(jnp.sum(jnp.where(b.mask, b.edep, 0.0))) > 0.0
+    for x, y in zip(a, b):
+        x, y = np.asarray(x), np.asarray(y)
+        if x.dtype.kind in "biu":
+            np.testing.assert_array_equal(x, y)
+        else:
+            np.testing.assert_allclose(x, y, rtol=rtol, atol=rtol * max(float(np.abs(y).max()), 1.0))
+
+
+def low_ec(dtype):
+    """Parameters with E_c at 5 MeV, so that delta rays and Michel electrons shower."""
+    p = params(dtype)
+    p["ec"] = jnp.asarray(5.0, p["x0"].dtype)
+    return p
+
+
+def test_secondary_capacity_acts_on_the_secondaries_calls():
+    """With E_c lowered, secondaries shower: the secondary capacity drops them and the primary one does not; at the
+    number of showering secondaries nothing is dropped and the response is unchanged. Both draw paths: with delta rays
+    (the secondaries' call) and without them (the Michel call of a stopping muon)."""
+    p, key = low_ec(jnp.float64), jax.random.PRNGKey(7)
+    pm = mom(600.0, MMU)
+    mu = ds.make([-13], [[-10.0, 8.0, 25.0]], [[0.3 * pm, 0.0, pm]], dtype=jnp.float64)
+    stop = ds.make([-13], [[0.0, 0.0, 25.0]], [[0.0, 0.0, mom(120.0, MMU)]], dtype=jnp.float64)
+    no_delta = dict(n_delta=0, n_brem=0)
+    for ev, kw in ((mu, {}), (stop, no_delta)):
+        ref = sim.sampled_deposits(ds.Detector(GEOM, replace(MU2.settings, **kw)), p, ev, key)
+        sec = sim.sampled_deposits(capped(-1, 0, **kw), p, ev, key)
+        n_sec = int(sec.diag["shower_overflow"])
+        assert n_sec > 0 and float(sec.diag["e_shower_dropped"]) > 0.0
+        prim = sim.sampled_deposits(capped(0, -1, **kw), p, ev, key)      # the muon does not shower
+        assert int(prim.diag["shower_overflow"]) == 0
+        kept = sim.sampled_deposits(capped(-1, n_sec, **kw), p, ev, key)
+        assert int(kept.diag["shower_overflow"]) == 0
+        for f in FIELDS:
+            np.testing.assert_allclose(np.asarray(getattr(kept, f)), np.asarray(getattr(ref, f)), rtol=1e-9,
+                                       atol=1e-12 * np.abs(np.asarray(getattr(ref, f))).max())
 
 
 def test_a_muon_needs_no_primary_shower():

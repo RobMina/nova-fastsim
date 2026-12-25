@@ -659,12 +659,12 @@ def _shower_photon_segments(det: Detector, params, tables, photons: Particles, k
     zms, zst = _step_draws(k_e, n or s_.n_track, M_all, dt)
     if capped:
         live = flat.mask
-        n_live = jnp.sum(live.astype(jnp.int32))
+        n_live = jnp.sum(live, dtype=jnp.int32)
         (idx,) = jnp.nonzero(live, size=cap, fill_value=0)
         sub = Particles(*(x[idx] for x in flat))
         sub = sub._replace(mask=sub.mask & (jnp.arange(cap) < n_live))
         _, k = _unit(flat.momentum)
-        beyond = live & (jnp.cumsum(live.astype(jnp.int32)) > cap)
+        beyond = live & (jnp.cumsum(live, dtype=jnp.int32) > cap)
         diag["photon_overflow"] = diag["photon_overflow"] + jnp.maximum(n_live - cap, 0)
         diag["e_photon_dropped"] = diag["e_photon_dropped"] + jnp.sum(jnp.where(beyond, k, 0.0))
         slot = slot[idx]
@@ -837,8 +837,8 @@ def _sampled_shower_parts(det, params, p, key, tables=None, diag=None, which="pr
             raise ValueError(f"Settings.{which}_shower_capacity needs a diagnostics dict (use sampled_blocks_diag or "
                              "sim.sampled_deposits), so that dropped showers are reported")
         live = _shower_use(det, params, p)
-        n_live = jnp.sum(live.astype(jnp.int32))
-        beyond = live & (jnp.cumsum(live.astype(jnp.int32)) > cap)
+        n_live = jnp.sum(live, dtype=jnp.int32)
+        beyond = live & (jnp.cumsum(live, dtype=jnp.int32) > cap)
         _, pmag = _unit(p.momentum)
         m = mass_of(p.pdg, dt)
         E = jnp.sqrt(pmag * pmag + m * m) - m
