@@ -90,10 +90,10 @@ The random-number generator is JAX's default (`threefry2x32`); the chain also ru
 (`jax.config.update("jax_default_prng_impl", "rbg")`, or `--prng rbg` in the throughput harness), in both float
 types and with gradients (tested). It gives other random streams, so its events are statistically equivalent to the
 default's but not equal to them, event by event. Under `vmap` over per-event keys JAX draws a batch's `rbg` bits from
-the batch's first key, one row per event, so an event's draws also depend on its batch and on the backend: events are
-reproducible only for the same batch size, event order and backend. The read-out's photoelectron counts
-(`jax.random.poisson`, which JAX implements for `threefry2x32` only) are drawn from a `threefry2x32` key made of the
-first two words of the read-out's `rbg` key.
+the batch's first key, one row per event, so an event's deposit draws also depend on its batch and on the backend:
+events are reproducible only for the same batch size, event order and backend. The whole read-out (`nova_apd.sample`,
+whose exact `jax.random.poisson` JAX implements for `threefry2x32` only) draws from `sim.readout_key(key)`: the first
+two words of the `rbg` key, which are the default generator's key on the same path, so its draws are per event.
 
 The cell lookup inside a plane is a binary search over the cell edges; it gives the same cells as the comparison it
 replaces (tested, ties and NaN included). The capacities keep the gradients (tested). Size them from the overflow

@@ -26,7 +26,8 @@ gives other random streams, so its events are statistically equivalent but not e
 ``rbg`` the per-event keys are not exact under ``vmap``: JAX draws a batch's random bits from its first event's key,
 one row per event, so an event's draws depend on the batch size, its batch's events and the backend, and ``compare``
 of two ``rbg`` files is meaningful only for the same batch, event order and backend (it refuses files of different
-generators). The read-out's photoelectron counts always use a ``threefry2x32`` key (``sim._readout_key``).
+generators or ``threefry_partitionable``, and ``rbg`` files of different check-out batch sizes or devices). Only the
+deposit draws depend on the batch: the read-out uses a ``threefry2x32`` key (``sim.readout_key``), per event.
 The capacity diagnostics (``capacity_overflow``, ``channel_overflow``,
 ``photon_overflow``, present only when the code reports them) are summed over the cold pass into ``diag_overflow``.
 
@@ -473,7 +474,7 @@ def cmd_run(a):
             jax.clear_caches()
     if a.check_out and checks:
         np.savez(a.check_out, **{f"{dt}/{k}": v for dt, c in checks.items() for k, v in c.items()},
-                 meta=json.dumps({"seed": a.seed, "prng": rec["prng"], "batch": a.batch,
+                 meta=json.dumps({"seed": a.seed, "prng": rec["prng"], "check_batch": min(a.batch),
                                   "threefry_partitionable": rec["threefry_partitionable"],
                                   "device_kind": rec["device_kind"], "model": rec["model"], "events": rec["events"]}))
     rec["t_total_s"] = time.time() - T_START
@@ -484,11 +485,15 @@ def cmd_run(a):
 def cmd_compare(a):
     """Same-key comparison of per-event summaries: exact-path agreement (same dtype) and f32 vs f64 means."""
     ra, rb = np.load(a.ref), np.load(a.test)
-    gens = [json.loads(str(r["meta"])).get("prng", "threefry2x32") if "meta" in r.files else "threefry2x32"
-            for r in (ra, rb)]
+    ma, mb = (json.loads(str(r["meta"])) if "meta" in r.files else {} for r in (ra, rb))
+    gens = [m.get("prng", "threefry2x32") for m in (ma, mb)]
     if gens[0] != gens[1]:
         raise SystemExit(f"compare: the files come from different random-number generators ({gens[0]}, {gens[1]}); "
                          "their events are other draws, not the same events")
+    keys = ["threefry_partitionable"] + (["check_batch", "device_kind"] if gens[0] == "rbg" else [])
+    for k in keys:                     # under rbg a batch draws from its first key: same batch and device only
+        if k in ma and k in mb and ma[k] != mb[k]:
+            raise SystemExit(f"compare: the files differ in {k} ({ma[k]}, {mb[k]}), so their events are other draws")
     res = {"ref": Path(a.ref).name, "test": Path(a.test).name, "prng": gens[0], "pairs": {}}
     dts = sorted({k.split("/")[0] for k in ra.files if "/" in k} & {k.split("/")[0] for k in rb.files if "/" in k})
     ok = True

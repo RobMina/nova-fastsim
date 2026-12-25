@@ -114,15 +114,18 @@ def test_rbg_gradients(rbg, dtype):
 
 def test_readout_key():
     """The read-out's photoelectron counts need a threefry2x32 key: the key itself by default, else one made from it."""
-    k = jax.random.PRNGKey(3)
-    assert sim._readout_key(k) is k
     before = jax.config.jax_default_prng_impl
     try:
+        _use("threefry2x32")
+        k, t = jax.random.PRNGKey(3), jax.random.key(3)
+        assert sim.readout_key(k) is k and sim.readout_key(t) is t           # the default: unchanged
         _use("rbg")
         k = jax.random.PRNGKey(3)
-        r = sim._readout_key(k)
+        r = sim.readout_key(k)
         assert "threefry2x32" in str(jax.random.key_impl(r))
         np.testing.assert_array_equal(np.asarray(jax.random.key_data(r)), np.asarray(k)[:2])
+        typed = sim.readout_key(jax.random.key(3, impl="rbg"))
+        assert "threefry2x32" in str(jax.random.key_impl(typed))
         n = jax.random.poisson(jax.random.split(r)[0], jnp.full(4, 5.0))
         assert np.isfinite(np.asarray(n)).all()
     finally:
@@ -142,3 +145,10 @@ def test_compare_refuses_other_generators(tmp_path):
     with pytest.raises(SystemExit, match="different random-number generators"):
         harness.main(["compare", *files])
     assert harness.main(["compare", files[1], files[1]]) in (0, None)
+    for b in (16, 32):                                   # rbg: another check-out batch is another draw
+        f = tmp_path / f"rbg_b{b}.npz"
+        np.savez(f, **{f"float64/{k}": np.ones(4) for k in harness.SUMMARY_KEYS},
+                 meta=json.dumps({"prng": "rbg", "check_batch": b, "device_kind": "cpu"}))
+        files.append(str(f))
+    with pytest.raises(SystemExit, match="check_batch"):
+        harness.main(["compare", files[2], files[3]])

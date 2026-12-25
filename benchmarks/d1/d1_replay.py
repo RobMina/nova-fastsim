@@ -251,7 +251,7 @@ def run_l2(a, g, det, params):
         def respond(seg, keys):
             def one(s, k):
                 r = sim.accumulate(det, pp, s)
-                h = nova_apd.sample(k, r.pe, r.time, config.apd(pp), det.settings.readout(), groups)
+                h = nova_apd.sample(sim.readout_key(k), r.pe, r.time, config.apd(pp), det.settings.readout(), groups)
                 return r.evis, r.edep, h[0], h[3]
             return jax.vmap(one)(seg, keys)
 

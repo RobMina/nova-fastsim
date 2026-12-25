@@ -38,7 +38,7 @@ def test_off_by_default_and_sampled_unchanged():
     r, h = sim.sampled(DET0, p, ev, key)
     e = sim.expected(DET0, p, ev)
     np.testing.assert_allclose(np.asarray(r.pe), np.asarray(e.pe), rtol=1e-12, atol=1e-12)
-    ref = nova_apd.sample(key, e.pe, e.time, config.apd(p), DET0.settings.readout())
+    ref = nova_apd.sample(sim.readout_key(key), e.pe, e.time, config.apd(p), DET0.settings.readout())
     np.testing.assert_allclose(np.asarray(h.pe), np.asarray(ref[0]), rtol=1e-12, atol=1e-12)
     with pytest.raises(ValueError):
         sim.sampled_deposits(DET0, p, ev, key)
