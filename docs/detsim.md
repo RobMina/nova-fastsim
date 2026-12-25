@@ -80,6 +80,14 @@ detection term) and never differentiate the sampled chain, following the hep-sim
   capacity and the dead slots (non-showering particles, unused budget) give none. `diag["photon_overflow"]` counts
   live photons beyond the capacity (`diag["e_photon_dropped"]`: their energy, which is lost) and must be 0. The
   sampled path through `sim.sampled_deposits` only; the deposit functions refuse it without a diagnostics dict.
+- `Settings.primary_shower_capacity` and `Settings.secondary_shower_capacity` (default -1 = off; stochastic tier):
+  the primary particles' shower call, and each secondaries' shower call (Michel electrons, delta rays), gives a
+  sampled shower (mean part, pieces, photons) to at most this many showering particles, the first in order, with the
+  random numbers they get without the capacity, so a kept shower gives exactly its segments and the other slots give
+  none; 0 drops the call's shower parts (a sample whose primaries never shower, such as a muon gun, needs no primary
+  shower slots). `diag["shower_overflow"]` counts showering particles beyond the capacity (`diag["e_shower_dropped"]`:
+  their energy, which is lost) and must be 0. The sampled path through `sim.sampled_deposits` only, like
+  `photon_capacity`, with which it combines.
 - `Settings.block_windows` (default off): blocks of segments known to be short use smaller plane and cell windows
   (the same overlaps up to round-off in the sums over a segment's pieces).
 - `Settings.scan_unroll` (default 1): the stepping scans (tracks, secondary and photon electrons) run this many steps

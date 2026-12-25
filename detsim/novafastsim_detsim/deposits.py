@@ -511,8 +511,12 @@ def shower_profile(det: Detector, params, p: Particles, tmax_noise=None) -> Prof
     helper = jnp.where(jnp.abs(d[:, 2:3]) < 0.9, jnp.array([0.0, 0.0, 1.0], dt), jnp.array([1.0, 0.0, 0.0], dt))
     e1, _ = _unit(jnp.cross(d, helper))
     e2 = jnp.cross(d, e1)
-    use = (model_of(p.pdg) == 1) & ~_subcritical(det, params, p) & p.mask
-    return Profile(E, d, e1, e2, edges, dF, r_c, r_t, pc, use)
+    return Profile(E, d, e1, e2, edges, dF, r_c, r_t, pc, _shower_use(det, params, p))
+
+
+def _shower_use(det: Detector, params, p: Particles):
+    """``[N]`` the particles that shower (:attr:`Profile.use`)."""
+    return (model_of(p.pdg) == 1) & ~_subcritical(det, params, p) & p.mask
 
 
 def shower_segments(det: Detector, params, p: Particles, prof: Profile | None = None, scale=None) -> Segments:
@@ -584,19 +588,25 @@ def _profile_points(det: Detector, params, p: Particles, prof: Profile, u0, u1, 
     return t, centre
 
 
-def shower_photons(det: Detector, params, p: Particles, prof: Profile, key):
+def _photon_uniforms(s_, key, N, dt):
+    """The uniform numbers ``7 x [N, n_shower_photons]`` of :func:`shower_photons`."""
+    return [jax.random.uniform(k, (N, s_.n_shower_photons), dt, minval=1e-6, maxval=1.0 - 1e-6)
+            for k in jax.random.split(key, 7)]
+
+
+def shower_photons(det: Detector, params, p: Particles, prof: Profile, key, u=None):
     """``(photons [N, n_shower_photons], energy [N])``: each sampled shower's transported photons (study MU2h).
 
     They carry ``stoch_gamma_frac`` of the shower energy: energies from dN/dk ~ 1 / k^2 between
     ``Settings.shower_photon_kmin`` and E_c (inverse CDF), slots filled in order until the budget is used (the last
     takes the remainder, so the energy is differentiable in the budget); origins from the shower's profile like the
-    pieces' centres; isotropic directions."""
+    pieces' centres; isotropic directions. ``u``: the uniform numbers (:func:`_photon_uniforms`), drawn from ``key``
+    when not given."""
     s_ = det.settings
     dt = p.vertex.dtype
     K = s_.n_shower_photons
     N = p.pdg.shape[0]
-    ku = jax.random.split(key, 7)
-    u = [jax.random.uniform(k, (N, K), dt, minval=1e-6, maxval=1.0 - 1e-6) for k in ku]
+    u = _photon_uniforms(s_, key, N, dt) if u is None else u
     kmin = s_.shower_photon_kmin
     kmax = jnp.maximum(params["ec"], 1.01 * kmin)
     k = 1.0 / (1.0 / kmin - u[4] * (1.0 / kmin - 1.0 / kmax))
@@ -614,14 +624,19 @@ def shower_photons(det: Detector, params, p: Particles, prof: Profile, key):
     return photons, jnp.sum(kk, axis=-1)
 
 
-def _shower_photon_segments(det: Detector, params, tables, photons: Particles, key, diag=None) -> Segments:
+def _shower_photon_segments(det: Detector, params, tables, photons: Particles, key, diag=None, rows=None,
+                            n_rows=None) -> Segments:
     """The electrons of the shower photons' first interactions (:func:`photon_conversions`), stepped as sub-critical
     tracks with the secondary stepping (every one is below E_c).
 
     With ``Settings.photon_capacity`` C (0 < C < the photon slots of the call) only the first C live photons (``mask``,
     in slot order) are searched for a conversion and stepped, with the random numbers of the full set, so a kept photon
     gives exactly the segments it gives without the capacity and the dead slots give none. ``diag`` (dict, required
-    then) collects ``photon_overflow`` (live photons beyond C, lost) and ``e_photon_dropped`` (their energy, MeV)."""
+    then) collects ``photon_overflow`` (live photons beyond C, lost) and ``e_photon_dropped`` (their energy, MeV).
+
+    ``rows`` ``[R]``, ``n_rows``: ``photons`` ``[R, K]`` are the photons of rows ``rows`` of a call with ``n_rows``
+    showers (``Settings.primary_shower_capacity``, ``secondary_shower_capacity``); they get the random numbers those
+    rows get in the full call."""
     s_ = det.settings
     k_c, k_e = jax.random.split(key)
     flat = _flat_particles(photons)
@@ -629,33 +644,49 @@ def _shower_photon_segments(det: Detector, params, tables, photons: Particles, k
     n, step = s_.secondary_steps or None, _secondary_step(s_)
     M = flat.pdg.shape[0]
     cap = _photon_capacity(s_)
-    if cap == 0 or cap >= M:
+    capped = 0 < cap < M
+    if rows is None and not capped:
         ge = photon_conversions(det, params, flat, k_c)
         return _step(det_e, params, tables, ge, k_e, n=n, step=step)[0]
-    if diag is None:
+    if capped and diag is None:
         raise ValueError("Settings.photon_capacity needs a diagnostics dict (use sampled_blocks_diag or "
                          "sim.sampled_deposits), so that dropped photons are reported")
     dt = flat.vertex.dtype
-    e = jax.random.exponential(k_c, (M,), dt)                  # the draws of all M slots, as without the capacity
-    zms, zst = _step_draws(k_e, n or s_.n_track, M, dt)
-    live = flat.mask
-    n_live = jnp.sum(live.astype(jnp.int32))
-    (idx,) = jnp.nonzero(live, size=cap, fill_value=0)
-    sub = Particles(*(x[idx] for x in flat))
-    sub = sub._replace(mask=sub.mask & (jnp.arange(cap) < n_live))
-    ge = photon_conversions(det, params, sub, k_c, e=e[idx])
-    seg = _step(det_e, params, tables, ge, k_e, n=n, step=step, draws=(zms[:, idx], zst[:, idx]))[0]
-    _, k = _unit(flat.momentum)
-    beyond = live & (jnp.cumsum(live.astype(jnp.int32)) > cap)
-    diag["photon_overflow"] = diag["photon_overflow"] + jnp.maximum(n_live - cap, 0)
-    diag["e_photon_dropped"] = diag["e_photon_dropped"] + jnp.sum(jnp.where(beyond, k, 0.0))
-    return seg
+    K = photons.pdg.shape[-1]
+    M_all = M if rows is None else n_rows * K
+    slot = jnp.arange(M) if rows is None else (rows[:, None] * K + jnp.arange(K)[None, :]).reshape(-1)
+    e = jax.random.exponential(k_c, (M_all,), dt)              # the draws of all slots, as without the capacities
+    zms, zst = _step_draws(k_e, n or s_.n_track, M_all, dt)
+    if capped:
+        live = flat.mask
+        n_live = jnp.sum(live.astype(jnp.int32))
+        (idx,) = jnp.nonzero(live, size=cap, fill_value=0)
+        sub = Particles(*(x[idx] for x in flat))
+        sub = sub._replace(mask=sub.mask & (jnp.arange(cap) < n_live))
+        _, k = _unit(flat.momentum)
+        beyond = live & (jnp.cumsum(live.astype(jnp.int32)) > cap)
+        diag["photon_overflow"] = diag["photon_overflow"] + jnp.maximum(n_live - cap, 0)
+        diag["e_photon_dropped"] = diag["e_photon_dropped"] + jnp.sum(jnp.where(beyond, k, 0.0))
+        slot = slot[idx]
+    else:
+        sub = flat
+    ge = photon_conversions(det, params, sub, k_c, e=e[slot])
+    return _step(det_e, params, tables, ge, k_e, n=n, step=step, draws=(zms[:, slot], zst[:, slot]))[0]
 
 
 def _photon_capacity(s_) -> int:
     cap = s_.photon_capacity
     if not isinstance(cap, numbers.Integral) or isinstance(cap, bool) or cap < 0:
         raise ValueError(f"Settings.photon_capacity must be an integer >= 0, got {cap!r}")
+    return int(cap)
+
+
+def _shower_capacity(s_, which) -> int:
+    """``Settings.primary_shower_capacity`` (``which`` "primary") or ``secondary_shower_capacity``, checked."""
+    name = f"{which}_shower_capacity"
+    cap = getattr(s_, name)
+    if not isinstance(cap, numbers.Integral) or isinstance(cap, bool) or cap < -1:
+        raise ValueError(f"Settings.{name} must be an integer >= -1, got {cap!r}")
     return int(cap)
 
 
@@ -669,7 +700,26 @@ def _step_len(s_, step=None):
     return s_.track_step if step is None else step
 
 
-def stochastic_segments(det: Detector, params, p: Particles, prof: Profile, key, e_taken=None) -> Segments:
+def _stoch_uniforms(s_, key, N, dt):
+    """The uniform numbers of :func:`stochastic_segments`: ``6 x [N, n_stoch]``, and with ``Settings.stoch_iso`` a
+    seventh (the isotropic choice)."""
+    n = s_.n_stoch
+    ku = jax.random.split(key, 6)
+    m = s_.stoch_stream_slots
+
+    def uniform(k, cols):
+        return jax.random.uniform(k, (N, cols), dt, minval=1e-6, maxval=1.0 - 1e-6)
+
+    if 0 < m < n:
+        u = [jnp.concatenate([uniform(k, m), uniform(jax.random.fold_in(k, 1), n - m)], axis=1) for k in ku]
+    else:
+        u = [uniform(k, n) for k in ku]
+    if s_.stoch_iso:
+        u.append(uniform(jax.random.fold_in(key, 606), n))
+    return u
+
+
+def stochastic_segments(det: Detector, params, p: Particles, prof: Profile, key, e_taken=None, u=None) -> Segments:
     """``[N, n_stoch]`` straight charged-track pieces carrying the fraction ``stoch_frac`` of each shower's energy.
 
     The track-length picture of a low-Z shower: the energy is deposited by charged tracks crossing a few cells each,
@@ -696,22 +746,15 @@ def stochastic_segments(det: Detector, params, p: Particles, prof: Profile, key,
 
     With ``Settings.stoch_theta_hinge`` E_h > 0 the tilt scale of a shower of energy E is ``stoch_theta`` times
     ``(max(E, E_h) / E_h) ** stoch_theta_slope``: showers below E_h are unchanged, and a slope of 0 changes nothing
-    (study MU2r)."""
+    (study MU2r).
+
+    ``u``: the uniform numbers (:func:`_stoch_uniforms`), drawn from ``key`` when not given."""
     s_ = det.settings
     dt = p.vertex.dtype
     n = s_.n_stoch
     N = p.pdg.shape[0]
     x0 = params["x0"]
-    ku = jax.random.split(key, 6)
-    m = s_.stoch_stream_slots
-
-    def uniform(k, cols):
-        return jax.random.uniform(k, (N, cols), dt, minval=1e-6, maxval=1.0 - 1e-6)
-
-    if 0 < m < n:
-        u = [jnp.concatenate([uniform(k, m), uniform(jax.random.fold_in(k, 1), n - m)], axis=1) for k in ku]
-    else:
-        u = [uniform(k, n) for k in ku]
+    u = _stoch_uniforms(s_, key, N, dt) if u is None else u
     t, centre = _profile_points(det, params, p, prof, *u[:4])
     e1, e2, d = prof.e1[:, None, :], prof.e2[:, None, :], prof.d[:, None, :]
     theta = params["stoch_theta"] * jnp.sqrt(-2.0 * jnp.log(u[4]))
@@ -719,7 +762,7 @@ def stochastic_segments(det: Detector, params, p: Particles, prof: Profile, key,
         e_h = jnp.asarray(s_.stoch_theta_hinge, dt)
         theta = theta * ((jnp.maximum(prof.E, e_h) / e_h) ** params["stoch_theta_slope"])[:, None]
     if s_.stoch_iso:
-        iso = uniform(jax.random.fold_in(key, 606), n) < params["stoch_iso_frac"]
+        iso = u[6] < params["stoch_iso_frac"]
         theta = jnp.where(iso, jnp.arccos(1.0 - 2.0 * u[4]), theta)              # cos(theta) uniform in (-1, 1)
     psi = 2.0 * jnp.pi * u[5]
     dirn = (jnp.cos(theta)[..., None] * d
@@ -777,22 +820,57 @@ def from_particles(det: Detector, params, tables, p: Particles) -> Segments:
     return _flatten_blocks(_expected_parts(det, params, tables, p))[0]
 
 
-def _sampled_shower_parts(det, params, p, key, tables=None, diag=None):
+def _sampled_shower_parts(det, params, p, key, tables=None, diag=None, which="primary"):
+    """The shower parts of one call on particles ``p`` ``[N]``. With the shower capacity C of ``which`` ("primary" or
+    "secondary"; ``Settings.primary_shower_capacity`` / ``secondary_shower_capacity``, -1 = all) and C < N, only the
+    first C showering particles (:func:`_shower_use`, in order) get a shower, with the random numbers they get without
+    the capacity, so a kept shower gives exactly its segments and the others give none (C = 0: no shower parts).
+    ``diag`` (dict, required then) collects ``shower_overflow`` (showering particles beyond C, lost) and
+    ``e_shower_dropped`` (their energy, MeV)."""
     s_ = det.settings
+    N = p.pdg.shape[0]
+    dt = p.vertex.dtype
+    cap = _shower_capacity(s_, which)
+    rows = None
+    if 0 <= cap < N:
+        if diag is None:
+            raise ValueError(f"Settings.{which}_shower_capacity needs a diagnostics dict (use sampled_blocks_diag or "
+                             "sim.sampled_deposits), so that dropped showers are reported")
+        live = _shower_use(det, params, p)
+        n_live = jnp.sum(live.astype(jnp.int32))
+        beyond = live & (jnp.cumsum(live.astype(jnp.int32)) > cap)
+        _, pmag = _unit(p.momentum)
+        m = mass_of(p.pdg, dt)
+        E = jnp.sqrt(pmag * pmag + m * m) - m
+        diag["shower_overflow"] = diag["shower_overflow"] + jnp.maximum(n_live - cap, 0)
+        diag["e_shower_dropped"] = diag["e_shower_dropped"] + jnp.sum(jnp.where(beyond, E, 0.0))
+        if cap == 0:
+            return []
+        (rows,) = jnp.nonzero(live, size=cap, fill_value=0)
+        q = Particles(*(x[rows] for x in p))
+        q = q._replace(mask=q.mask & (jnp.arange(cap) < n_live))
+    else:
+        q = p
+
+    def take(xs):                                  # the rows of the kept showers in draws of all N particles
+        return xs if rows is None else [x[rows] for x in xs]
+
     if s_.n_stoch <= 0:
-        return [(shower_segments(det, params, p), None)]
+        return [(shower_segments(det, params, q), None)]
     k_t, k_s = jax.random.split(key)
-    noise = params["stoch_tmax_sigma"] * jax.random.normal(k_t, p.pdg.shape, p.vertex.dtype)
-    prof = shower_profile(det, params, p, noise)
-    smooth = shower_segments(det, params, p, prof, scale=jnp.broadcast_to(1.0 - params["stoch_frac"], p.pdg.shape))
+    noise = take([params["stoch_tmax_sigma"] * jax.random.normal(k_t, p.pdg.shape, dt)])[0]
+    prof = shower_profile(det, params, q, noise)
+    smooth = shower_segments(det, params, q, prof, scale=jnp.broadcast_to(1.0 - params["stoch_frac"], q.pdg.shape))
+    u_st = take(_stoch_uniforms(s_, k_s, N, dt))
     if s_.n_shower_photons <= 0:
-        return [(smooth, None), (stochastic_segments(det, params, p, prof, key=k_s), None)]
+        return [(smooth, None), (stochastic_segments(det, params, q, prof, key=k_s, u=u_st), None)]
     if tables is None:
         raise ValueError("Settings.n_shower_photons needs the range tables")
     k_g, k_c = jax.random.split(jax.random.fold_in(key, 404))
-    photons, e_g = shower_photons(det, params, p, prof, k_g)
-    return [(smooth, None), (stochastic_segments(det, params, p, prof, key=k_s, e_taken=e_g), None),
-            (_shower_photon_segments(det, params, tables, photons, k_c, diag), _step_len(s_, _secondary_step(s_)))]
+    photons, e_g = shower_photons(det, params, q, prof, k_g, u=take(_photon_uniforms(s_, k_g, N, dt)))
+    return [(smooth, None), (stochastic_segments(det, params, q, prof, key=k_s, e_taken=e_g, u=u_st), None),
+            (_shower_photon_segments(det, params, tables, photons, k_c, diag, rows=rows, n_rows=N),
+             _step_len(s_, _secondary_step(s_)))]
 
 
 def _sampled_showers(det, params, p, key, tables=None):
@@ -813,11 +891,11 @@ def _sampled_parts(det: Detector, params, tables, p: Particles, key, diag=None) 
     tr, michel = stepped_tracks(det, params, tables, p, k_tr)
     if not s_.subcritical_tracks:
         return [(tr, _step_len(s_)), *_sampled_shower_parts(det, params, p, k_sh, tables, diag),
-                *_sampled_shower_parts(det, params, michel, k_mi, tables, diag)]
+                *_sampled_shower_parts(det, params, michel, k_mi, tables, diag, "secondary")]
     k_mi, k_mt = jax.random.split(k_mi)                      # sub-critical Michel electrons are stepped tracks
     tr_mi, _ = stepped_tracks(det, params, tables, michel, k_mt)
     return [(tr, _step_len(s_)), (tr_mi, _step_len(s_)), *_sampled_shower_parts(det, params, p, k_sh, tables, diag),
-            *_sampled_shower_parts(det, params, michel, k_mi, tables, diag)]
+            *_sampled_shower_parts(det, params, michel, k_mi, tables, diag, "secondary")]
 
 
 def sampled_from_particles(det: Detector, params, tables, p: Particles, key) -> Segments:
@@ -835,11 +913,16 @@ def sampled_blocks(det: Detector, params, tables, p: Particles, key) -> tuple[Se
 
 
 def sampled_blocks_diag(det: Detector, params, tables, p: Particles, key) -> tuple[Segments, tuple, dict]:
-    """:func:`sampled_blocks` and the deposit diagnostics: with ``Settings.photon_capacity`` > 0, ``photon_overflow``
-    and ``e_photon_dropped`` summed over the event's shower calls (see :func:`_shower_photon_segments`); else empty."""
+    """:func:`sampled_blocks` and the deposit diagnostics, summed over the event's shower calls: with
+    ``Settings.photon_capacity`` > 0, ``photon_overflow`` and ``e_photon_dropped`` (see
+    :func:`_shower_photon_segments`); with a shower capacity >= 0, ``shower_overflow`` and ``e_shower_dropped`` (see
+    :func:`_sampled_shower_parts`); else empty."""
+    s_ = det.settings
     diag = {}
-    if _photon_capacity(det.settings) > 0:
+    if _photon_capacity(s_) > 0:
         diag = {"photon_overflow": jnp.zeros((), jnp.int32), "e_photon_dropped": jnp.zeros((), p.vertex.dtype)}
+    if _shower_capacity(s_, "primary") >= 0 or _shower_capacity(s_, "secondary") >= 0:
+        diag.update(shower_overflow=jnp.zeros((), jnp.int32), e_shower_dropped=jnp.zeros((), p.vertex.dtype))
     seg, blocks = _flatten_blocks(_sampled_parts(det, params, tables, p, key, diag))
     return seg, blocks, diag
 
@@ -891,7 +974,8 @@ def _secondary_parts(det: Detector, params, tables, p: Particles, key, diag=None
     ls = _step_len(s_, hs)
     out = {"primary": [(tr, _step_len(s_)), *_sampled_shower_parts(det, params, p, k_sh, tables, diag)],
            "michel": [(_rows(tr_s, slice(0, nm)), ls)],
-           "delta": [*_sampled_shower_parts(det, params, _flat_particles(pick), k_mi, tables, diag)], "photon": []}
+           "delta": [*_sampled_shower_parts(det, params, _flat_particles(pick), k_mi, tables, diag, "secondary")],
+           "photon": []}
     if deltas is not None:
         out["delta"].insert(0, (_rows(tr_s, slice(nm, None)), ls))
     if s_.n_brem > 0:
