@@ -128,7 +128,7 @@ def test_only_the_showers_change(monkeypatch):
 
 def test_the_chain_stays_float64():
     p, ev, key = params(F64), event(F64), jax.random.PRNGKey(7)
-    ref = sim.sampled_deposits(MU2, p, ev, key)
+    ref = sim.sampled(MU2, p, ev, key)[0]                                  # the same keys: only the showers differ
     r, h = jax.jit(lambda q, e, k: sim.sampled(MIX, q, e, k))(p, ev, key)
     for f in FIELDS:
         a = np.asarray(getattr(r, f))
@@ -163,8 +163,30 @@ def test_gradients_are_float64():
     np.testing.assert_allclose(float(g[0]), float(g0[0]), rtol=0.3)       # the light yield scales every deposit
 
 
+def test_showering_is_decided_in_float64():
+    """An electron just below the critical energy in float64 (a track there) is not given a float32 shower, though
+    in float32 it is at the critical energy."""
+    p, pa, key, tabs = params(F64), mixed(F64), jax.random.PRNGKey(9), sim.tables(F64)
+    _, pmag = deposits._unit(pa.momentum)
+    T = np.asarray(jnp.sqrt(pmag * pmag + ME * ME) - ME)[1]
+    p["ec"] = jnp.asarray(np.nextafter(T, np.inf), F64)
+    p32, pa32 = deposits._cast(p, F32), deposits._cast(pa, F32)
+    assert not bool(deposits._shower_use(MU2, p, pa)[1]) and bool(deposits._shower_use(MU2, p32, pa32)[1])
+    shower = [float(np.asarray(s.edep).reshape(5, -1)[1].sum())
+              for s, _ in deposits._sampled_shower_parts(MU2, p32, pa32, key, sim.tables(F32))]
+    assert sum(shower) > 100.0                                              # the float32 run showers it
+    for s, _ in deposits._sampled_shower_parts(MIX, p, pa, key, tabs):
+        e = np.asarray(s.edep).reshape(5, -1)
+        assert not e[1].any()                                               # the float64 run does not
+    assert sum(float(np.asarray(s.edep).reshape(5, -1)[3].sum())
+               for s, _ in deposits._sampled_shower_parts(MIX, p, pa, key, tabs)) > 10.0   # the photon still does
+
+
 @pytest.mark.parametrize("bad", ["float16", "float64", "f32"])
 def test_bad_shower_dtype_is_refused(bad):
     det = ds.Detector(GEOM, replace(MU2.settings, shower_dtype=bad))
     with pytest.raises(ValueError, match="shower_dtype"):
         sim.sampled_deposits(det, params(F64), event(F64), jax.random.PRNGKey(7))
+    none = ds.Detector(GEOM, replace(det.settings, primary_shower_capacity=0, secondary_shower_capacity=0))
+    with pytest.raises(ValueError, match="shower_dtype"):                    # also when no shower is computed
+        sim.sampled_deposits(none, params(F64), event(F64), jax.random.PRNGKey(7))

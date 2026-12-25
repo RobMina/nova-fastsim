@@ -98,7 +98,8 @@ detection term) and never differentiate the sampled chain, following the hep-sim
 of the list above: in a float64 run the sampled showers (draws, profiles, pieces, shower photons and their electrons)
 are computed in float32 and their segments join the float64 tracks, accumulation and gradients. The showers are then
 those of a float32 run (other draws, float32 round-off), so the run is no longer float64 throughout; its records say
-so. The capacity accounting stays in float64. No effect in a float32 run.
+so. Which particles shower (against the critical energy) and the shower-capacity accounting stay float64, as for the
+tracks; the photon-capacity accounting is that of the float32 photons, summed in float64. No effect in a float32 run.
 
 The cell lookup inside a plane is a binary search over the cell edges; it gives the same cells as the comparison it
 replaces (tested, ties and NaN included). The capacities keep the gradients (tested). Size them from the overflow

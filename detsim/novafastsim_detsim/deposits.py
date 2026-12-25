@@ -848,10 +848,13 @@ def _sampled_shower_parts(det, params, p, key, tables=None, diag=None, which="pr
     With ``Settings.shower_dtype = "float32"`` in a float64 run the showers of the call (draws, profiles, pieces,
     photons and their electrons) are computed in float32, from the particles, parameters and tables cast to it, and
     their segments come back in float64: the showers of a float32 run, inside a float64 run (an approximation: other
-    draws and float32 round-off). The capacity accounting stays in the run's float type."""
+    draws and float32 round-off). Which particles shower (against the critical energy) and the shower-capacity
+    accounting stay in the run's float type, as for the tracks; the photon-capacity accounting is that of the float32
+    photons, summed in the run's float type."""
     s_ = det.settings
     N = p.pdg.shape[0]
     dt = p.vertex.dtype
+    sdt = _shower_dtype(s_, dt)
     cap = _shower_capacity(s_, which)
     rows = None
     if 0 <= cap < N:
@@ -873,26 +876,32 @@ def _sampled_shower_parts(det, params, p, key, tables=None, diag=None, which="pr
         q = q._replace(mask=q.mask & (jnp.arange(cap) < n_live))
     else:
         q = p
-    sdt = _shower_dtype(s_, dt)
-    if sdt != dt:
-        parts = _shower_parts(det, _cast(params, sdt), _cast(q, sdt), key, _cast(tables, sdt), diag, rows, N, sdt)
+    if sdt != dt:                    # the showering particles are those of the run's float type, as for the tracks
+        use = _shower_use(det, params, q)
+        parts = _shower_parts(det, _cast(params, sdt), _cast(q, sdt), key, _cast(tables, sdt), diag, rows, N, sdt,
+                              use)
         return [(_cast(seg, dt), step) for seg, step in parts]
     return _shower_parts(det, params, q, key, tables, diag, rows, N, dt)
 
 
-def _shower_parts(det, params, q, key, tables, diag, rows, N, dt):
+def _shower_parts(det, params, q, key, tables, diag, rows, N, dt, use=None):
     """The shower parts of particles ``q`` (the kept rows ``rows`` of the call's ``N``, or all of them with
-    ``rows`` None), with draws of float type ``dt``."""
+    ``rows`` None), with draws of float type ``dt``; ``use`` (``[len(q)]``, else :func:`_shower_use` of ``q``) are
+    the showering particles."""
     s_ = det.settings
 
     def take(xs):                                  # the rows of the kept showers in draws of all N particles
         return xs if rows is None else [x[rows] for x in xs]
 
+    def profile(noise=None):
+        prof = shower_profile(det, params, q, noise)
+        return prof if use is None else prof._replace(use=use)
+
     if s_.n_stoch <= 0:
-        return [(shower_segments(det, params, q), None)]
+        return [(shower_segments(det, params, q, profile()), None)]
     k_t, k_s = jax.random.split(key)
     noise = take([params["stoch_tmax_sigma"] * jax.random.normal(k_t, (N,), dt)])[0]
-    prof = shower_profile(det, params, q, noise)
+    prof = profile(noise)
     smooth = shower_segments(det, params, q, prof, scale=jnp.broadcast_to(1.0 - params["stoch_frac"], q.pdg.shape))
     u_st = take(_stoch_uniforms(s_, k_s, N, dt))
     if s_.n_shower_photons <= 0:
