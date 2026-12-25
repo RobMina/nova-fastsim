@@ -1,6 +1,11 @@
 """The chain under JAX's ``rbg`` random-number generator (keys of four words, not two): the sampled deposits, the
-per-event keys and full chain the throughput harness runs and the gradients work in both float types. The streams differ from the
-default generator's, so the events are other draws of the same model, not the same events."""
+per-event keys and full chain the throughput harness runs and the gradients work in both float types. The streams
+differ from the default generator's, so the events are other draws of the same model, not the same events (and under
+``vmap`` JAX draws a batch's bits from its first key, so an event's draws depend on its batch)."""
+
+import importlib.util
+import json
+from pathlib import Path
 
 from dataclasses import replace
 
@@ -26,7 +31,7 @@ DTYPES = [jnp.float64, jnp.float32]
 
 
 def _use(impl):
-    jax.clear_caches()
+    jax.clear_caches()           # the generator is not part of JAX's jit cache key: no trace may outlive a switch
     jax.config.update("jax_default_prng_impl", impl)
 
 
@@ -59,13 +64,15 @@ def deposits(dtype, seed=7):
 
 @pytest.mark.parametrize("dtype", DTYPES)
 def test_rbg_runs_the_sampled_chain(dtype):
-    ref = deposits(dtype)                                                   # the default generator
-    _use("rbg")
+    before = jax.config.jax_default_prng_impl
     try:
+        _use("threefry2x32")
+        ref = deposits(dtype)
+        _use("rbg")
         assert jax.random.PRNGKey(7).shape == (4,)
         got, again = deposits(dtype), deposits(dtype)
     finally:
-        _use("threefry2x32")
+        _use(before)
     for f in FIELDS:
         a = np.asarray(getattr(got, f))
         assert np.isfinite(a).all()
@@ -79,26 +86,42 @@ def test_rbg_runs_the_sampled_chain(dtype):
 def test_rbg_batch_with_per_event_keys(rbg, dtype):
     p, ev = params(dtype), event(dtype)
     evs = ds.Particles(*(jnp.stack([x, x, x]) for x in ev))
-    keys = jax.vmap(lambda i: jax.random.fold_in(jax.random.PRNGKey(7), i))(jnp.arange(3))   # as the harness does
+    keys = jax.vmap(lambda i: jax.random.fold_in(jax.random.PRNGKey(7), i))(jnp.arange(3))   # the harness's keys
     assert keys.shape == (3, 4)
     r, h = jax.jit(jax.vmap(lambda e, k: sim.sampled(MU2, p, e, k)))(evs, keys)   # the full chain, hits included
     e = np.asarray(r.edep).reshape(3, -1).sum(axis=1)
     assert np.isfinite(e).all() and (e > 100.0).all()
-    assert len(set(e.tolist())) == 3                                        # each event its own draws
+    assert len(set(e.tolist())) == 3                     # each event its own row of draws (not of its own key)
     assert int(np.asarray(r.diag["photon_overflow"]).sum()) == 0
     assert np.isfinite(np.asarray(h.pe)).all() and np.asarray(h.hit).any()
 
 
 @pytest.mark.parametrize("dtype", DTYPES)
 def test_rbg_gradients(rbg, dtype):
-    p, ev, key = params(dtype), event(dtype), jax.random.PRNGKey(7)
+    p, ev = params(dtype), event(dtype)
     p["stoch_gamma_frac"] = jnp.asarray(0.02, p["x0"].dtype)
+    keys = [jax.random.PRNGKey(s) for s in (7, 8, 9)]         # a draw without a stochastic photon has no such slope
     names = ("optics.yield_per_mev", "stoch_gamma_frac", "track_xi_scale")
 
     def f(theta):
         q = dict(p)
         q.update({n: theta[i] for i, n in enumerate(names)})
-        return jnp.sum(sim.sampled_deposits(MU2, q, ev, key).pe)
+        return sum(jnp.sum(sim.sampled_deposits(MU2, q, ev, k).pe) for k in keys)
 
     g = np.asarray(jax.jit(jax.grad(f))(jnp.stack([p[n] for n in names])))
     assert np.isfinite(g).all() and np.all(g != 0.0)
+
+
+def test_compare_refuses_other_generators(tmp_path):
+    spec = importlib.util.spec_from_file_location(
+        "detsim_throughput", Path(__file__).resolve().parents[1] / "benchmarks" / "perf" / "detsim_throughput.py")
+    harness = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(harness)
+    files = []
+    for gen in ("threefry2x32", "rbg"):
+        f = tmp_path / f"{gen}.npz"
+        np.savez(f, **{f"float64/{k}": np.ones(4) for k in harness.SUMMARY_KEYS}, meta=json.dumps({"prng": gen}))
+        files.append(str(f))
+    with pytest.raises(SystemExit, match="different random-number generators"):
+        harness.main(["compare", *files])
+    assert harness.main(["compare", files[1], files[1]]) in (0, None)

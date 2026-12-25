@@ -89,7 +89,9 @@ detection term) and never differentiate the sampled chain, following the hep-sim
 The random-number generator is JAX's default (`threefry2x32`); the chain also runs with `rbg`
 (`jax.config.update("jax_default_prng_impl", "rbg")`, or `--prng rbg` in the throughput harness), in both float
 types and with gradients (tested). It gives other random streams, so its events are statistically equivalent to the
-default's but not equal to them, event by event.
+default's but not equal to them, event by event. Under `vmap` over per-event keys JAX draws a batch's `rbg` bits from
+the batch's first key, one row per event, so an event's draws also depend on its batch and on the backend: events are
+reproducible only for the same batch size, event order and backend.
 
 The cell lookup inside a plane is a binary search over the cell edges; it gives the same cells as the comparison it
 replaces (tested, ties and NaN included). The capacities keep the gradients (tested). Size them from the overflow

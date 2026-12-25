@@ -21,8 +21,12 @@ gives SU per hour (billing / 10) and SU per event. Paths come from the arguments
 here. ``--check-out`` writes per-event summaries (same keys on every device) for ``compare``; ``--check-cells N`` adds
 the ``[P, C]`` hit arrays of the first N events. ``--settings key=value`` overrides ``Settings`` fields after the model
 is built (none by default). ``--prng`` picks JAX's random-number generator (default: JAX's own default, which
-``JAX_DEFAULT_PRNG_IMPL`` can set); the record names the one used. Another generator gives other random streams, so
-its events are statistically equivalent but not equal to those of the default. The capacity diagnostics (``capacity_overflow``, ``channel_overflow``,
+``JAX_DEFAULT_PRNG_IMPL`` can set); the record and the ``--check-out`` file name the one used. Another generator
+gives other random streams, so its events are statistically equivalent but not equal to those of the default. Under
+``rbg`` the per-event keys are not exact under ``vmap``: JAX draws a batch's random bits from its first event's key,
+one row per event, so an event's draws depend on the batch size, its batch's events and the backend, and ``compare``
+of two ``rbg`` files is meaningful only for the same batch, event order and backend (it refuses files of different
+generators). The capacity diagnostics (``capacity_overflow``, ``channel_overflow``,
 ``photon_overflow``, present only when the code reports them) are summed over the cold pass into ``diag_overflow``.
 
 Fetch modes: ``hits`` copies the four ``[P, C]`` hit arrays of every batch to the host; ``sparse`` compacts the
@@ -356,7 +360,8 @@ def cmd_run(a):
            "events": {"files": [{"file": Path(p).name, "sha256": sha256(p)} for p in a.hepevt], "n": int(n),
                       "select": a.select, "particles_per_event": int(np.asarray(parts_host.pdg).shape[1]),
                       "energy_GeV_q": [float(x) for x in np.quantile(energy, [0, .5, .9, 1])]},
-           "seed": a.seed, "prng": str(jax.config.jax_default_prng_impl), "fetch": a.fetch, "hit_capacity": a.hit_capacity if a.fetch == "sparse" else None,
+           "seed": a.seed, "prng": str(jax.config.jax_default_prng_impl),
+           "threefry_partitionable": bool(jax.config.jax_threefry_partitionable), "fetch": a.fetch, "hit_capacity": a.hit_capacity if a.fetch == "sparse" else None,
            "in_flight": a.in_flight, "device_inputs": bool(a.device_inputs),
            "t_import_s": t_import, "t_stage_s": t_stage, "runs": []}
     out = Path(a.out)
@@ -467,8 +472,9 @@ def cmd_run(a):
             jax.clear_caches()
     if a.check_out and checks:
         np.savez(a.check_out, **{f"{dt}/{k}": v for dt, c in checks.items() for k, v in c.items()},
-                 meta=json.dumps({"seed": a.seed, "device_kind": rec["device_kind"], "model": rec["model"],
-                                  "events": rec["events"]}))
+                 meta=json.dumps({"seed": a.seed, "prng": rec["prng"], "batch": a.batch,
+                                  "threefry_partitionable": rec["threefry_partitionable"],
+                                  "device_kind": rec["device_kind"], "model": rec["model"], "events": rec["events"]}))
     rec["t_total_s"] = time.time() - T_START
     save()
     return 0
@@ -477,7 +483,12 @@ def cmd_run(a):
 def cmd_compare(a):
     """Same-key comparison of per-event summaries: exact-path agreement (same dtype) and f32 vs f64 means."""
     ra, rb = np.load(a.ref), np.load(a.test)
-    res = {"ref": Path(a.ref).name, "test": Path(a.test).name, "pairs": {}}
+    gens = [json.loads(str(r["meta"])).get("prng", "threefry2x32") if "meta" in r.files else "threefry2x32"
+            for r in (ra, rb)]
+    if gens[0] != gens[1]:
+        raise SystemExit(f"compare: the files come from different random-number generators ({gens[0]}, {gens[1]}); "
+                         "their events are other draws, not the same events")
+    res = {"ref": Path(a.ref).name, "test": Path(a.test).name, "prng": gens[0], "pairs": {}}
     dts = sorted({k.split("/")[0] for k in ra.files if "/" in k} & {k.split("/")[0] for k in rb.files if "/" in k})
     ok = True
     for dt in dts:
