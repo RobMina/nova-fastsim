@@ -112,6 +112,23 @@ def test_rbg_gradients(rbg, dtype):
     assert np.isfinite(g).all() and np.all(g != 0.0)
 
 
+def test_readout_key():
+    """The read-out's photoelectron counts need a threefry2x32 key: the key itself by default, else one made from it."""
+    k = jax.random.PRNGKey(3)
+    assert sim._readout_key(k) is k
+    before = jax.config.jax_default_prng_impl
+    try:
+        _use("rbg")
+        k = jax.random.PRNGKey(3)
+        r = sim._readout_key(k)
+        assert "threefry2x32" in str(jax.random.key_impl(r))
+        np.testing.assert_array_equal(np.asarray(jax.random.key_data(r)), np.asarray(k)[:2])
+        n = jax.random.poisson(jax.random.split(r)[0], jnp.full(4, 5.0))
+        assert np.isfinite(np.asarray(n)).all()
+    finally:
+        _use(before)
+
+
 def test_compare_refuses_other_generators(tmp_path):
     spec = importlib.util.spec_from_file_location(
         "detsim_throughput", Path(__file__).resolve().parents[1] / "benchmarks" / "perf" / "detsim_throughput.py")

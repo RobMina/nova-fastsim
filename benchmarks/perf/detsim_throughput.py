@@ -26,7 +26,8 @@ gives other random streams, so its events are statistically equivalent but not e
 ``rbg`` the per-event keys are not exact under ``vmap``: JAX draws a batch's random bits from its first event's key,
 one row per event, so an event's draws depend on the batch size, its batch's events and the backend, and ``compare``
 of two ``rbg`` files is meaningful only for the same batch, event order and backend (it refuses files of different
-generators). The capacity diagnostics (``capacity_overflow``, ``channel_overflow``,
+generators). The read-out's photoelectron counts always use a ``threefry2x32`` key (``sim._readout_key``).
+The capacity diagnostics (``capacity_overflow``, ``channel_overflow``,
 ``photon_overflow``, present only when the code reports them) are summed over the cold pass into ``diag_overflow``.
 
 Fetch modes: ``hits`` copies the four ``[P, C]`` hit arrays of every batch to the host; ``sparse`` compacts the

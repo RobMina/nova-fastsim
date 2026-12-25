@@ -226,6 +226,21 @@ def sampled_deposits(det: Detector, params, particles: Particles, key) -> Respon
     return r._replace(diag={**r.diag, **extra}) if extra else r
 
 
+def _readout_key(key):
+    """``key`` for the sampled read-out, whose photoelectron counts (``jax.random.poisson``) JAX draws with the
+    ``threefry2x32`` generator only: the key itself under that generator (the default), else a typed ``threefry2x32``
+    key made of the key's first two words (under ``rbg``, a key of four words)."""
+    if jnp.issubdtype(key.dtype, jax.dtypes.prng_key):
+        if "threefry2x32" in str(jax.random.key_impl(key)):
+            return key
+        data = jax.random.key_data(key)
+    else:
+        if str(jax.config.jax_default_prng_impl) == "threefry2x32":
+            return key
+        data = key
+    return jax.random.wrap_key_data(data[..., :2], impl="threefry2x32")
+
+
 @partial(jax.jit, static_argnums=0)
 def sampled(det: Detector, params, particles: Particles, key) -> tuple[Response, Hits]:
     """A response and one sampled readout of one event. With ``Settings.n_stoch == 0`` the response is the expected
@@ -235,7 +250,8 @@ def sampled(det: Detector, params, particles: Particles, key) -> tuple[Response,
         r = sampled_deposits(det, params, particles, k_dep)
     else:
         r = expected(det, params, particles)
-    return r, Hits(*nova_apd.sample(key, r.pe, r.time, config.apd(params), det.settings.readout(), apd_groups(det)))
+    return r, Hits(*nova_apd.sample(_readout_key(key), r.pe, r.time, config.apd(params), det.settings.readout(),
+                                    apd_groups(det)))
 
 
 def sparse_hits(h: Hits, cap: int) -> SparseHits:
