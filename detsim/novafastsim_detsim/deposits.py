@@ -720,19 +720,12 @@ def _primary_brem(s_) -> bool:
 
 
 def _photon_capacity(s_) -> int:
-    cap = s_.photon_capacity
-    if not isinstance(cap, numbers.Integral) or isinstance(cap, bool) or cap < 0:
-        raise ValueError(f"Settings.photon_capacity must be an integer >= 0, got {cap!r}")
-    return int(cap)
+    return _capacity(s_, "photon_capacity", 0)
 
 
 def _shower_capacity(s_, which) -> int:
     """``Settings.primary_shower_capacity`` (``which`` "primary") or ``secondary_shower_capacity``, checked."""
-    name = f"{which}_shower_capacity"
-    cap = getattr(s_, name)
-    if not isinstance(cap, numbers.Integral) or isinstance(cap, bool) or cap < -1:
-        raise ValueError(f"Settings.{name} must be an integer >= -1, got {cap!r}")
-    return int(cap)
+    return _capacity(s_, f"{which}_shower_capacity", -1)
 
 
 def _secondary_step(s_):
@@ -1003,8 +996,8 @@ def sampled_blocks_diag(det: Detector, params, tables, p: Particles, key) -> tup
     """:func:`sampled_blocks` and the deposit diagnostics, summed over the event's shower calls: with
     ``Settings.photon_capacity`` > 0, ``photon_overflow`` and ``e_photon_dropped`` (see
     :func:`_shower_photon_segments`); with a shower capacity >= 0, ``shower_overflow`` and ``e_shower_dropped`` (see
-    :func:`_sampled_shower_parts`); without ``Settings.primary_brem``, ``brem_overflow`` (primary electron tracks
-    that would have emitted brem photons); with ``Settings.brem_photon_capacity`` > 0, ``brem_photon_overflow`` and
+    :func:`_sampled_shower_parts`); without ``Settings.primary_brem``, ``brem_overflow`` (primary electron tracks,
+    which could emit brem photons); with ``Settings.brem_photon_capacity`` > 0, ``brem_photon_overflow`` and
     ``e_brem_photon_dropped`` (see :func:`_brem_photon_segments`); else empty."""
     s_ = det.settings
     diag = {}
@@ -1012,9 +1005,10 @@ def sampled_blocks_diag(det: Detector, params, tables, p: Particles, key) -> tup
         diag = {"photon_overflow": jnp.zeros((), jnp.int32), "e_photon_dropped": jnp.zeros((), p.vertex.dtype)}
     if _shower_capacity(s_, "primary") >= 0 or _shower_capacity(s_, "secondary") >= 0:
         diag.update(shower_overflow=jnp.zeros((), jnp.int32), e_shower_dropped=jnp.zeros((), p.vertex.dtype))
-    if s_.n_brem > 0 and not _primary_brem(s_):
+    primary_brem, brem_cap = _primary_brem(s_), _capacity(s_, "brem_photon_capacity", 0)   # checked even unused
+    if s_.n_brem > 0 and not primary_brem:
         diag.update(brem_overflow=jnp.zeros((), jnp.int32))
-    if s_.n_brem > 0 and _capacity(s_, "brem_photon_capacity", 0) > 0:
+    if s_.n_brem > 0 and brem_cap > 0:
         diag.update(brem_photon_overflow=jnp.zeros((), jnp.int32), e_brem_photon_dropped=jnp.zeros((), p.vertex.dtype))
     seg, blocks = _flatten_blocks(_sampled_parts(det, params, tables, p, key, diag))
     return seg, blocks, diag
@@ -1050,7 +1044,7 @@ def _secondary_parts(det: Detector, params, tables, p: Particles, key, diag=None
     ns = s_.secondary_steps or None
     hs = s_.secondary_step if s_.secondary_steps else None
     brem1 = s_.n_brem > 0 and _primary_brem(s_)
-    if s_.n_brem > 0 and not brem1:                  # no primary brem: the electron tracks that would emit are reported
+    if s_.n_brem > 0 and not brem1:                  # no primary brem: the electron tracks (which could emit) are reported
         if diag is None:
             raise ValueError("Settings.primary_brem = False needs a diagnostics dict (use sampled_blocks_diag or "
                              "sim.sampled_deposits), so that electron tracks without brem are reported")

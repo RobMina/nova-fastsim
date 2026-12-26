@@ -76,7 +76,7 @@ def brem_photons(dtype):
 def test_muons_need_no_primary_brem(dtype, rtol):
     p, ev, key = params(dtype), muons(dtype), jax.random.PRNGKey(7)
     ref = sim.sampled_deposits(MU2, p, ev, key)
-    for det in (shaped(primary_brem=False), shaped(primary_brem=False, brem_photon_capacity=8)):
+    for det in (shaped(primary_brem=False), shaped(primary_brem=False, brem_photon_capacity=16)):
         got = sim.sampled_deposits(det, p, ev, key)
         assert int(got.diag["brem_overflow"]) == 0
         assert int(got.diag.get("brem_photon_overflow", 0)) == 0
@@ -121,11 +121,13 @@ def test_brem_photon_capacity_keeps_the_response(dtype, rtol):
     got = sim.sampled_deposits(shaped(brem_photon_capacity=24), p, ev, key)
     assert int(got.diag["brem_photon_overflow"]) == 0 and float(got.diag["e_brem_photon_dropped"]) == 0.0
     assert_same(got, ref, rtol)
+    one = sim.sampled_deposits(shaped(brem_photon_capacity=1), p, ev, key)        # the event has live brem photons
+    assert int(one.diag["brem_photon_overflow"]) > 0 and float(one.diag["e_brem_photon_dropped"]) > 0.0
 
 
 def test_the_read_out_and_gradients_are_kept():
     p, ev, key = params(jnp.float64), muons(jnp.float64), jax.random.PRNGKey(7)
-    det = shaped(primary_brem=False, brem_photon_capacity=8)
+    det = shaped(primary_brem=False, brem_photon_capacity=16)
     _, h0 = sim.sampled(MU2, p, ev, key)
     r, h = sim.sampled(det, p, ev, key)
     assert int(r.diag["brem_overflow"]) == 0

@@ -40,7 +40,9 @@ class Response(NamedTuple):
     diag: dict      # e_total, e_scint, e_inert, e_absorber, e_outside, overflow; with the opt-in capacities also
                     # capacity_overflow and e_dropped (Settings.segment_capacity), channel_overflow (channel_capacity),
                     # photon_overflow and e_photon_dropped (photon_capacity, sampled path), shower_overflow and
-                    # e_shower_dropped (primary_ and secondary_shower_capacity, sampled path)
+                    # e_shower_dropped (primary_ and secondary_shower_capacity, sampled path), brem_overflow (without
+                    # primary_brem, sampled path), brem_photon_overflow and e_brem_photon_dropped
+                    # (brem_photon_capacity, sampled path)
 
 
 class Hits(NamedTuple):

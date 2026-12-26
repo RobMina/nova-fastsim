@@ -89,7 +89,8 @@ detection term) and never differentiate the sampled chain, following the hep-sim
   their energy, which is lost) and must be 0. The sampled path through `sim.sampled_deposits` only, like
   `photon_capacity`, with which it combines.
 - `Settings.primary_brem` (default True) and `Settings.brem_photon_capacity` (default 0 = off; with `n_brem` > 0):
-  without primary brem the primary tracks get no brem photon slots (a sample whose primaries are muons has none to
+  without primary brem the primary tracks emit no brem photons (their slots stay, dead, so the other draws are kept;
+  only the capacity removes them from the photon stepping; a sample whose primaries are muons has none to
   fill; `diag["brem_overflow"]` counts primary electron tracks, which would then lose that energy on the track, and
   must be 0); with the capacity only the first live brem photons of an event (primary tracks and secondary electrons)
   are converted and stepped, with the random numbers of all their slots, so the kept photons give exactly their
