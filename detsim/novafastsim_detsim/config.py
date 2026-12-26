@@ -13,6 +13,7 @@ import json
 import math
 import numbers
 from dataclasses import asdict, dataclass, field, fields, replace
+from types import MappingProxyType
 
 from scintfibrefastsim.backends.nova_apd import NOVA_APD, APDParams, Readout
 from scintfibrefastsim.geometry import Cell, nova_cell_tdr
@@ -227,6 +228,28 @@ class Settings:
 
     def readout(self) -> Readout:
         return Readout(n_samples=self.n_samples, tick=self.tick, dcs_lag=self.dcs_lag)
+
+
+# Speed presets for the sampled path: per-sample capacities and the scan unroll. Every capacity fails closed (the
+# diagnostics count what would be dropped and must be 0), so a preset gives the response of the plain settings up to
+# round-off (``scan_unroll``) or says it did not. "muon": single muons (no showering primary; sized on a muon-gun
+# sample); "electron": electron showers, sized on a model whose showers are all pieces (``stoch_frac`` 1, so the mean
+# shower's ``n_long * 2 n_rad * n_phi`` rows carry no energy; with a mean-shower part one shower needs those rows,
+# 2304 at the default binning, and ``capacity_overflow`` reports it). ``SPEED_HIT_CAPACITY``: the read-out channels
+# per event kept by ``sim.sparse_hits``. Both read-only.
+SPEED_PRESETS = MappingProxyType({
+    "muon": MappingProxyType({"segment_capacity": 512, "channel_capacity": 512, "photon_capacity": 64,
+                              "primary_shower_capacity": 0, "scan_unroll": 4}),
+    "electron": MappingProxyType({"segment_capacity": 2048, "channel_capacity": 1024, "scan_unroll": 4}),
+})
+SPEED_HIT_CAPACITY = MappingProxyType({"muon": 512, "electron": 1024})
+
+
+def speed_preset(detector: "Detector", name: str) -> "Detector":
+    """``detector`` with the settings of speed preset ``name`` (:data:`SPEED_PRESETS`); the others unchanged."""
+    if name not in SPEED_PRESETS:
+        raise ValueError(f"unknown speed preset {name!r}; known: {sorted(SPEED_PRESETS)}")
+    return replace(detector, settings=replace(detector.settings, **SPEED_PRESETS[name]))
 
 
 @dataclass(frozen=True)
