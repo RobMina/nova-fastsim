@@ -88,6 +88,13 @@ detection term) and never differentiate the sampled chain, following the hep-sim
   shower slots). `diag["shower_overflow"]` counts showering particles beyond the capacity (`diag["e_shower_dropped"]`:
   their energy, which is lost) and must be 0. The sampled path through `sim.sampled_deposits` only, like
   `photon_capacity`, with which it combines.
+- `Settings.primary_brem` (default True) and `Settings.brem_photon_capacity` (default 0 = off; with `n_brem` > 0):
+  without primary brem the primary tracks get no brem photon slots (a sample whose primaries are muons has none to
+  fill; `diag["brem_overflow"]` counts primary electron tracks, which would then lose that energy on the track, and
+  must be 0); with the capacity only the first live brem photons of an event (primary tracks and secondary electrons)
+  are converted and stepped, with the random numbers of all their slots, so the kept photons give exactly their
+  segments (`diag["brem_photon_overflow"]` and `diag["e_brem_photon_dropped"]` report the rest, lost, and must be 0).
+  The other draws of the event are unchanged by either. The sampled path through `sim.sampled_deposits` only.
 - `Settings.block_windows` (default off): blocks of segments known to be short use smaller plane and cell windows
   (the same overlaps up to round-off in the sums over a segment's pieces).
 - `Settings.scan_unroll` (default 1): the stepping scans (tracks, secondary and photon electrons) run this many steps

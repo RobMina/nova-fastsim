@@ -674,6 +674,51 @@ def _shower_photon_segments(det: Detector, params, tables, photons: Particles, k
     return _step(det_e, params, tables, ge, k_e, n=n, step=step, draws=(zms[:, slot], zst[:, slot]))[0]
 
 
+def _brem_photon_segments(det: Detector, params, tables, ph: Particles, key, n, step, diag=None) -> Segments:
+    """The electrons of the brem photons ``ph`` ``[M]`` (:func:`photon_conversions`), stepped with ``n`` steps of
+    ``step`` cm. With ``Settings.brem_photon_capacity`` C (0 < C < M) only the first C live photons (``mask``, in
+    order) are searched for a conversion and stepped, with the random numbers of all M, so a kept photon gives exactly
+    its segments and the dead slots give none. ``diag`` (dict, required then) collects ``brem_photon_overflow`` (live
+    photons beyond C, lost) and ``e_brem_photon_dropped`` (their energy, MeV)."""
+    s_ = det.settings
+    k_c, k_e = jax.random.split(key)
+    M = ph.pdg.shape[0]
+    cap = _capacity(s_, "brem_photon_capacity", 0)
+    if not 0 < cap < M:
+        ge = photon_conversions(det, params, ph, k_c)
+        return _step(det, params, tables, ge, k_e, n=n, step=step)[0]
+    if diag is None:
+        raise ValueError("Settings.brem_photon_capacity needs a diagnostics dict (use sampled_blocks_diag or "
+                         "sim.sampled_deposits), so that dropped photons are reported")
+    dt = ph.vertex.dtype
+    e = jax.random.exponential(k_c, (M,), dt)                  # the draws of all slots, as without the capacity
+    zms, zst = _step_draws(k_e, n or s_.n_track, M, dt)
+    live = ph.mask
+    n_live = jnp.sum(live, dtype=jnp.int32)
+    (idx,) = jnp.nonzero(live, size=cap, fill_value=0)
+    sub = Particles(*(x[idx] for x in ph))
+    sub = sub._replace(mask=sub.mask & (jnp.arange(cap) < n_live))
+    _, k = _unit(ph.momentum)
+    beyond = live & (jnp.cumsum(live, dtype=jnp.int32) > cap)
+    diag["brem_photon_overflow"] = diag["brem_photon_overflow"] + jnp.maximum(n_live - cap, 0)
+    diag["e_brem_photon_dropped"] = diag["e_brem_photon_dropped"] + jnp.sum(jnp.where(beyond, k, 0.0))
+    ge = photon_conversions(det, params, sub, k_c, e=e[idx])
+    return _step(det, params, tables, ge, k_e, n=n, step=step, draws=(zms[:, idx], zst[:, idx]))[0]
+
+
+def _capacity(s_, name, lowest) -> int:
+    cap = getattr(s_, name)
+    if not isinstance(cap, numbers.Integral) or isinstance(cap, bool) or cap < lowest:
+        raise ValueError(f"Settings.{name} must be an integer >= {lowest}, got {cap!r}")
+    return int(cap)
+
+
+def _primary_brem(s_) -> bool:
+    if not isinstance(s_.primary_brem, bool):
+        raise ValueError(f"Settings.primary_brem must be True or False, got {s_.primary_brem!r}")
+    return s_.primary_brem
+
+
 def _photon_capacity(s_) -> int:
     cap = s_.photon_capacity
     if not isinstance(cap, numbers.Integral) or isinstance(cap, bool) or cap < 0:
@@ -958,13 +1003,19 @@ def sampled_blocks_diag(det: Detector, params, tables, p: Particles, key) -> tup
     """:func:`sampled_blocks` and the deposit diagnostics, summed over the event's shower calls: with
     ``Settings.photon_capacity`` > 0, ``photon_overflow`` and ``e_photon_dropped`` (see
     :func:`_shower_photon_segments`); with a shower capacity >= 0, ``shower_overflow`` and ``e_shower_dropped`` (see
-    :func:`_sampled_shower_parts`); else empty."""
+    :func:`_sampled_shower_parts`); without ``Settings.primary_brem``, ``brem_overflow`` (primary electron tracks
+    that would have emitted brem photons); with ``Settings.brem_photon_capacity`` > 0, ``brem_photon_overflow`` and
+    ``e_brem_photon_dropped`` (see :func:`_brem_photon_segments`); else empty."""
     s_ = det.settings
     diag = {}
     if _photon_capacity(s_) > 0:
         diag = {"photon_overflow": jnp.zeros((), jnp.int32), "e_photon_dropped": jnp.zeros((), p.vertex.dtype)}
     if _shower_capacity(s_, "primary") >= 0 or _shower_capacity(s_, "secondary") >= 0:
         diag.update(shower_overflow=jnp.zeros((), jnp.int32), e_shower_dropped=jnp.zeros((), p.vertex.dtype))
+    if s_.n_brem > 0 and not _primary_brem(s_):
+        diag.update(brem_overflow=jnp.zeros((), jnp.int32))
+    if s_.n_brem > 0 and _capacity(s_, "brem_photon_capacity", 0) > 0:
+        diag.update(brem_photon_overflow=jnp.zeros((), jnp.int32), e_brem_photon_dropped=jnp.zeros((), p.vertex.dtype))
     seg, blocks = _flatten_blocks(_sampled_parts(det, params, tables, p, key, diag))
     return seg, blocks, diag
 
@@ -998,7 +1049,19 @@ def _secondary_parts(det: Detector, params, tables, p: Particles, key, diag=None
     k_mi, k_mt = jax.random.split(k_mi)
     ns = s_.secondary_steps or None
     hs = s_.secondary_step if s_.secondary_steps else None
-    tr, michel, deltas, ph1 = _step(det, params, tables, p, k_tr, delta=s_.n_delta > 0, brem=s_.n_brem > 0)
+    brem1 = s_.n_brem > 0 and _primary_brem(s_)
+    if s_.n_brem > 0 and not brem1:                  # no primary brem: the electron tracks that would emit are reported
+        if diag is None:
+            raise ValueError("Settings.primary_brem = False needs a diagnostics dict (use sampled_blocks_diag or "
+                             "sim.sampled_deposits), so that electron tracks without brem are reported")
+        diag["brem_overflow"] = diag["brem_overflow"] + jnp.sum(_track_use(det, params, p) & (jnp.abs(p.pdg) == 11),
+                                                                dtype=jnp.int32)
+    tr, michel, deltas, ph1 = _step(det, params, tables, p, k_tr, delta=s_.n_delta > 0, brem=brem1)
+    if s_.n_brem > 0 and ph1 is None:                # dead slots: the brem photons' draws stay those of the full set
+        N0 = p.pdg.shape[0]
+        z = jnp.zeros((N0, s_.n_brem), p.vertex.dtype)
+        ph1 = Particles(jnp.full((N0, s_.n_brem), 22, jnp.int32), jnp.zeros((N0, s_.n_brem, 3), p.vertex.dtype),
+                        jnp.zeros((N0, s_.n_brem, 3), p.vertex.dtype), z, jnp.zeros((N0, s_.n_brem), bool))
     nm = michel.pdg.shape[0]
     sec = michel if deltas is None else _cat_particles(michel, _flat_particles(deltas))
     tr_s, _, _, ph2 = _step(det, params, tables, sec, k_mt, n=ns, step=hs, brem=s_.n_brem > 0)
@@ -1022,7 +1085,6 @@ def _secondary_parts(det: Detector, params, tables, p: Particles, key, diag=None
         out["delta"].insert(0, (_rows(tr_s, slice(nm, None)), ls))
     if s_.n_brem > 0:
         ph = [_flat_particles(x) for x in (ph1, ph2)]
-        k_c, k_e = jax.random.split(jax.random.fold_in(key, 303))
-        ge = photon_conversions(det, params, _cat_particles(*ph), k_c)
-        out["photon"] = [(_step(det, params, tables, ge, k_e, n=ns, step=hs)[0], ls)]
+        out["photon"] = [(_brem_photon_segments(det, params, tables, _cat_particles(*ph), jax.random.fold_in(key, 303),
+                                                ns, hs, diag), ls)]
     return out

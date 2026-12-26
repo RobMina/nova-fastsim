@@ -213,6 +213,8 @@ class Settings:
     primary_shower_capacity: int = -1  # showering primaries per event given a sampled shower (-1 = all; others lost)
     secondary_shower_capacity: int = -1  # the same per secondaries' shower call (Michel, delta rays; -1 = all)
     shower_dtype: str = ""  # sampled showers' float type ("" = the run's; "float32" in a float64 run: mixed)
+    primary_brem: bool = True  # primary electron tracks emit brem photons (False: none; such tracks are reported)
+    brem_photon_capacity: int = 0  # live brem photons per event converted and stepped (0 = all; the others lost)
     channel_capacity: int = 0  # lit channels per event given the expected front-end response (0 = all channels)
     scan_unroll: int = 1      # track steps per iteration of the stepping scans (fewer, fatter loop steps; round-off only)
     apd_group: int = 0        # cells per plane that share an APD / front-end board (crosstalk groups; 0 = none)
