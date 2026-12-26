@@ -540,7 +540,7 @@ def main(argv=None):
                         "channels compacted on the device (--hit-capacity per event); summary: per-event sums only")
     r.add_argument("--hit-capacity", type=int, default=None,
                    help="read-out channels per event kept by --fetch sparse (default: the preset's, else 1024)")
-    r.add_argument("--preset", choices=("muon", "electron"),
+    r.add_argument("--preset", choices=("muon", "electron"),           # config.SPEED_PRESETS (tested to match)
                    help="speed preset (config.SPEED_PRESETS) applied before --settings")
     r.add_argument("--in-flight", type=int, default=1, help="batches dispatched before the oldest is fetched")
     r.add_argument("--device-inputs", action="store_true",

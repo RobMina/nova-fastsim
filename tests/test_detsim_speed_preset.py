@@ -2,7 +2,9 @@
 so a preset gives the response, the hits and the gradients of the plain settings, or its diagnostics report what it
 dropped (an electron's shower under the muon preset)."""
 
+import importlib.util
 from dataclasses import replace
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -55,7 +57,8 @@ def electron(dtype, T=800.0):
 def assert_same(got, ref, rtol):
     for f in FIELDS:
         a, b = np.asarray(getattr(got, f)), np.asarray(getattr(ref, f))
-        np.testing.assert_allclose(a, b, rtol=rtol, atol=1e-3 * rtol * max(float(np.abs(b).max()), 1e-30))
+        np.testing.assert_allclose(a, b, rtol=rtol, atol=rtol * max(float(np.abs(b).max()), 1e-30))   # as the
+        # scan_unroll equivalence tests: float32 round-off in the stepped positions moves clipped cells
 
 
 def overflow(r):
@@ -72,6 +75,19 @@ def test_presets_are_settings():
         assert det.geometry == MU2.geometry and det.settings.n_delta == MU2.settings.n_delta   # the rest unchanged
     with pytest.raises(ValueError, match="unknown speed preset"):
         ds.speed_preset(MU2, "pion")
+    with pytest.raises(TypeError):
+        config.SPEED_PRESETS["muon"]["segment_capacity"] = 1                  # read-only
+    spec = importlib.util.spec_from_file_location(
+        "detsim_throughput", Path(__file__).resolve().parents[1] / "benchmarks" / "perf" / "detsim_throughput.py")
+    harness = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(harness)
+    argv = ["run", "missing.json", "--description", "missing", "--hepevt", "missing", "--preset"]
+    with pytest.raises(SystemExit):                                            # argparse refuses an unknown preset
+        harness.main(argv + ["pion"])
+    for name in config.SPEED_PRESETS:                                          # and accepts every known one
+        with pytest.raises(Exception) as e:                                    # (then fails on the missing files)
+            harness.main(argv + [name])
+        assert not isinstance(e.value, SystemExit)
 
 
 @pytest.mark.parametrize("dtype,rtol", [(jnp.float64, 1e-9), (jnp.float32, 2e-3)])   # two jits: fusion round-off
@@ -106,13 +122,21 @@ def test_muon_preset_reports_an_electron_shower():
 
 @pytest.mark.parametrize("dtype,rtol", [(jnp.float64, 1e-9), (jnp.float32, 2e-3)])
 def test_electron_preset_keeps_the_electron(dtype, rtol):
-    small = ds.Detector(GEOM, replace(MU2.settings, n_long=16))    # a shower within the electron segment capacity
-    p, ev, key = params(dtype), electron(dtype, 300.0), jax.random.PRNGKey(7)
-    ref = sim.sampled_deposits(small, p, ev, key)
-    got = sim.sampled_deposits(ds.speed_preset(small, "electron"), p, ev, key)
+    p, ev, key = params(dtype), electron(dtype), jax.random.PRNGKey(7)
+    p["stoch_frac"] = jnp.asarray(1.0, p["x0"].dtype)              # showers all pieces, as the preset was sized on
+    ref = sim.sampled_deposits(MU2, p, ev, key)
+    got = sim.sampled_deposits(ds.speed_preset(MU2, "electron"), p, ev, key)
     assert overflow(got) == {k: 0 for k in ("capacity_overflow", "channel_overflow")}
     assert float(ref.edep.sum()) > 50.0
     assert_same(got, ref, rtol)
+
+
+def test_electron_preset_reports_a_mean_shower_beyond_it():
+    """With a mean-shower part (the default stoch_frac 0.5) one shower needs 2304 rows: the capacity says so."""
+    p, ev, key = params(jnp.float64), electron(jnp.float64), jax.random.PRNGKey(7)
+    assert MU2.settings.n_long * 2 * MU2.settings.n_rad * MU2.settings.n_phi > 2048
+    r = sim.sampled_deposits(ds.speed_preset(MU2, "electron"), p, ev, key)
+    assert int(r.diag["capacity_overflow"]) > 0 and float(r.diag["e_dropped"]) > 0.0
 
 
 def test_muon_preset_keeps_the_gradients():

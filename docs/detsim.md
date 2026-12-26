@@ -105,9 +105,12 @@ Speed presets set these per sample: `speed_preset(detector, "muon")` (single muo
 `channel_capacity` 512, `photon_capacity` 64, `primary_shower_capacity` 0, `scan_unroll` 4) and `"electron"`
 (`segment_capacity` 2048, `channel_capacity` 1024, `scan_unroll` 4); `SPEED_HIT_CAPACITY` holds the matching
 read-out capacity for `sim.sparse_hits` (512 and 1024), and the throughput harness takes `--preset`. They change
-nothing but the work done: every capacity fails closed, so a preset gives the plain settings' response (tested) or
-its diagnostics say it did not (an electron under the muon preset reports its shower in `shower_overflow`). The
-capacities were sized on a muon-gun and an electron sample; check the overflow counters on another sample.
+only the work done: every capacity fails closed, so a preset gives the plain settings' response up to round-off
+(`scan_unroll`; tested for muons and for an electron whose shower is all pieces) or its diagnostics say it did not
+(an electron under the muon preset reports its shower in `shower_overflow`). The muon capacities were sized on a
+muon-gun sample; the electron segment capacity on a model whose showers are all pieces (`stoch_frac` 1): with a
+mean-shower part, one shower needs `n_long * 2 n_rad * n_phi` rows (2304 at the default binning) and
+`capacity_overflow` reports it. Check the overflow counters on another sample or model.
 
 The cell lookup inside a plane is a binary search over the cell edges; it gives the same cells as the comparison it
 replaces (tested, ties and NaN included). The capacities keep the gradients (tested). Size them from the overflow
