@@ -19,8 +19,10 @@ pass: imports, staging, compile and one pass), peak device memory and the compil
 split (deposit draw, cell response, readout sampling) and per-energy-group rates. Under Slurm the job's ``billing``
 gives SU per hour (billing / 10) and SU per event. Paths come from the arguments; nothing site-specific is stored
 here. ``--check-out`` writes per-event summaries (same keys on every device) for ``compare``; ``--check-cells N`` adds
-the ``[P, C]`` hit arrays of the first N events. ``--settings key=value`` overrides ``Settings`` fields after the model
-is built (none by default); the capacity diagnostics (``capacity_overflow``, ``channel_overflow``,
+the ``[P, C]`` hit arrays of the first N events. ``--preset muon|electron`` applies a speed preset
+(``config.SPEED_PRESETS``: per-sample capacities and the scan unroll, all failing closed) and its read-out capacity
+(unless ``--hit-capacity`` is given); ``--settings key=value`` then overrides ``Settings`` fields after the model is
+built (none by default); the capacity diagnostics (``capacity_overflow``, ``channel_overflow``,
 ``photon_overflow``, ``shower_overflow``, ``brem_overflow``, ``brem_photon_overflow``, present only when the code
 reports them) are summed over the cold pass into ``diag_overflow``.
 
@@ -328,6 +330,8 @@ def cmd_run(a):
     t0 = time.time()
     parts_host, energy = load_events(a.hepevt, a.select)
     det, params, recs = build_model(a.description, a.params)
+    if a.preset:
+        det = config.speed_preset(det, a.preset)
     over = parse_settings(a.settings)
     det = apply_settings(det, over)
     if a.max_events:
@@ -354,7 +358,7 @@ def cmd_run(a):
                                                                         "primary_brem", "brem_photon_capacity",
                                                                         "scan_unroll")
                                   if hasattr(det.settings, k)},
-                     "settings_overrides": over,
+                     "preset": a.preset, "settings_overrides": over,
                      "planes_cells": [det.geometry.n_planes, det.geometry.n_cells]},
            "events": {"files": [{"file": Path(p).name, "sha256": sha256(p)} for p in a.hepevt], "n": int(n),
                       "select": a.select, "particles_per_event": int(np.asarray(parts_host.pdg).shape[1]),
@@ -536,7 +540,10 @@ def main(argv=None):
     r.add_argument("--fetch", choices=("hits", "sparse", "summary"), default="hits",
                    help="hits: the four [P, C] hit arrays come back to the host per batch; sparse: the read-out "
                         "channels compacted on the device (--hit-capacity per event); summary: per-event sums only")
-    r.add_argument("--hit-capacity", type=int, default=1024, help="read-out channels per event kept by --fetch sparse")
+    r.add_argument("--hit-capacity", type=int, default=None,
+                   help="read-out channels per event kept by --fetch sparse (default: the preset's, else 1024)")
+    r.add_argument("--preset", choices=("muon", "electron"),           # config.SPEED_PRESETS (tested to match)
+                   help="speed preset (config.SPEED_PRESETS) applied before --settings")
     r.add_argument("--in-flight", type=int, default=1, help="batches dispatched before the oldest is fetched")
     r.add_argument("--device-inputs", action="store_true",
                    help="put the sample's particle arrays on the device once and gather each batch there")
@@ -561,6 +568,12 @@ def main(argv=None):
     if a.cmd == "run":
         if a.in_flight < 1:
             ap.error("--in-flight must be >= 1")
+        if a.hit_capacity is None:
+            if a.preset:
+                from novafastsim_detsim import config
+                a.hit_capacity = config.SPEED_HIT_CAPACITY[a.preset]
+            else:
+                a.hit_capacity = 1024
         if a.fetch == "sparse" and a.hit_capacity <= 0:
             ap.error("--fetch sparse needs --hit-capacity > 0")
     return cmd_run(a) if a.cmd == "run" else cmd_compare(a)
