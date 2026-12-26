@@ -153,9 +153,10 @@ def test_bad_brem_photon_capacity_is_refused(bad):
                              jax.random.PRNGKey(7))
 
 
-def test_bad_primary_brem_is_refused():
+@pytest.mark.parametrize("bad", [None, "False"])   # not 0 or 1: equal to a bool, they would reuse its cached trace
+def test_bad_primary_brem_is_refused(bad):
     with pytest.raises(ValueError, match="primary_brem"):
-        sim.sampled_deposits(shaped(primary_brem=0), params(jnp.float64), muons(jnp.float64), jax.random.PRNGKey(7))
+        sim.sampled_deposits(shaped(primary_brem=bad), params(jnp.float64), muons(jnp.float64), jax.random.PRNGKey(7))
 
 
 def test_shapes_without_diagnostics_are_refused():
