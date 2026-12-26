@@ -103,6 +103,13 @@ events are reproducible only for the same batch size, event order and backend. T
 whose exact `jax.random.poisson` JAX implements for `threefry2x32` only) draws from `sim.readout_key(key)`: the first
 two words of the `rbg` key, which are the default generator's key on the same path, so its draws are per event.
 
+`Settings.shower_dtype = "float32"` (default `""`: the run's float type) is an approximation, not a speed setting
+of the list above: in a float64 run the sampled showers (draws, profiles, pieces, shower photons and their electrons)
+are computed in float32 and their segments join the float64 tracks, accumulation and gradients. The showers are then
+those of a float32 run (other draws, float32 round-off), so the run is no longer float64 throughout; its records say
+so. Which particles shower (against the critical energy) and the shower-capacity accounting stay float64, as for the
+tracks; the photon-capacity accounting is that of the float32 photons, summed in float64. No effect in a float32 run.
+
 The cell lookup inside a plane is a binary search over the cell edges; it gives the same cells as the comparison it
 replaces (tested, ties and NaN included). The capacities keep the gradients (tested). Size them from the overflow
 counters of a representative sample: a capacity that overflows loses energy or light.
