@@ -229,6 +229,25 @@ class Settings:
         return Readout(n_samples=self.n_samples, tick=self.tick, dcs_lag=self.dcs_lag)
 
 
+# Speed presets for the sampled path: per-sample capacities and the scan unroll. Every capacity fails closed (the
+# diagnostics count what would be dropped and must be 0), so a preset gives the response of the plain settings or
+# says it did not. "muon": single muons (no showering primary; capacities sized on a muon-gun sample); "electron":
+# electron showers. ``SPEED_HIT_CAPACITY``: the read-out channels per event kept by ``sim.sparse_hits``.
+SPEED_PRESETS = {
+    "muon": {"segment_capacity": 512, "channel_capacity": 512, "photon_capacity": 64,
+             "primary_shower_capacity": 0, "scan_unroll": 4},
+    "electron": {"segment_capacity": 2048, "channel_capacity": 1024, "scan_unroll": 4},
+}
+SPEED_HIT_CAPACITY = {"muon": 512, "electron": 1024}
+
+
+def speed_preset(detector: "Detector", name: str) -> "Detector":
+    """``detector`` with the settings of speed preset ``name`` (:data:`SPEED_PRESETS`); the others unchanged."""
+    if name not in SPEED_PRESETS:
+        raise ValueError(f"unknown speed preset {name!r}; known: {sorted(SPEED_PRESETS)}")
+    return replace(detector, settings=replace(detector.settings, **SPEED_PRESETS[name]))
+
+
 @dataclass(frozen=True)
 class Detector:
     """Geometry plus settings: the static half of a simulation call."""

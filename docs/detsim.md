@@ -101,6 +101,14 @@ those of a float32 run (other draws, float32 round-off), so the run is no longer
 so. Which particles shower (against the critical energy) and the shower-capacity accounting stay float64, as for the
 tracks; the photon-capacity accounting is that of the float32 photons, summed in float64. No effect in a float32 run.
 
+Speed presets set these per sample: `speed_preset(detector, "muon")` (single muons: `segment_capacity` and
+`channel_capacity` 512, `photon_capacity` 64, `primary_shower_capacity` 0, `scan_unroll` 4) and `"electron"`
+(`segment_capacity` 2048, `channel_capacity` 1024, `scan_unroll` 4); `SPEED_HIT_CAPACITY` holds the matching
+read-out capacity for `sim.sparse_hits` (512 and 1024), and the throughput harness takes `--preset`. They change
+nothing but the work done: every capacity fails closed, so a preset gives the plain settings' response (tested) or
+its diagnostics say it did not (an electron under the muon preset reports its shower in `shower_overflow`). The
+capacities were sized on a muon-gun and an electron sample; check the overflow counters on another sample.
+
 The cell lookup inside a plane is a binary search over the cell edges; it gives the same cells as the comparison it
 replaces (tested, ties and NaN included). The capacities keep the gradients (tested). Size them from the overflow
 counters of a representative sample: a capacity that overflows loses energy or light.
