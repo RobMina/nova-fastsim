@@ -28,8 +28,8 @@ one row per event, so an event's draws depend on the batch size, its batch's eve
 of two ``rbg`` files is meaningful only for the same batch, event order and backend (it refuses files of different
 generators or ``threefry_partitionable``, and ``rbg`` files of different check-out batch sizes or devices). Only the
 deposit draws depend on the batch: the read-out uses a ``threefry2x32`` key (``sim.readout_key``), per event.
-The capacity diagnostics (``capacity_overflow``, ``channel_overflow``,
-``photon_overflow``, present only when the code reports them) are summed over the cold pass into ``diag_overflow``.
+The capacity diagnostics (``capacity_overflow``, ``channel_overflow``, ``photon_overflow``, ``shower_overflow``,
+present only when the code reports them) are summed over the cold pass into ``diag_overflow``.
 
 Fetch modes: ``hits`` copies the four ``[P, C]`` hit arrays of every batch to the host; ``sparse`` compacts the
 read-out channels on the device first (``sim.sparse_hits``, ``--hit-capacity`` slots per event; ``hit_overflow``, the
@@ -64,7 +64,7 @@ import numpy as np  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 SUMMARY_KEYS = ("edep", "evis", "pe_exp", "n_hit", "pe_hit", "adc_hit")
-DIAG_KEYS = ("capacity_overflow", "channel_overflow", "photon_overflow", "hit_overflow")   # summed when reported
+DIAG_KEYS = ("capacity_overflow", "channel_overflow", "photon_overflow", "shower_overflow", "hit_overflow")   # summed when reported
 HIT_FIELDS = ("pe", "adc", "time", "hit")
 
 
@@ -355,7 +355,9 @@ def cmd_run(a):
                      "settings": {k: getattr(det.settings, k) for k in ("n_stoch", "n_shower_photons", "track_stoch",
                                                                         "n_delta", "n_brem", "apd_group",
                                                                         "block_windows", "segment_capacity",
-                                                                        "channel_capacity", "scan_unroll")
+                                                                        "channel_capacity", "photon_capacity",
+                                                                        "primary_shower_capacity",
+                                                                        "secondary_shower_capacity", "scan_unroll")
                                   if hasattr(det.settings, k)},
                      "settings_overrides": over,
                      "planes_cells": [det.geometry.n_planes, det.geometry.n_cells]},

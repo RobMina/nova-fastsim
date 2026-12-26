@@ -39,7 +39,8 @@ class Response(NamedTuple):
     p_hit: object   # probability that the cell is read out
     diag: dict      # e_total, e_scint, e_inert, e_absorber, e_outside, overflow; with the opt-in capacities also
                     # capacity_overflow and e_dropped (Settings.segment_capacity), channel_overflow (channel_capacity),
-                    # photon_overflow and e_photon_dropped (photon_capacity, sampled path)
+                    # photon_overflow and e_photon_dropped (photon_capacity, sampled path), shower_overflow and
+                    # e_shower_dropped (primary_ and secondary_shower_capacity, sampled path)
 
 
 class Hits(NamedTuple):
