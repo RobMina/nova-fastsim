@@ -141,13 +141,13 @@ def test_electron_preset_keeps_the_electron(dtype, rtol):
 
 @pytest.mark.parametrize("dtype", [jnp.float64, jnp.float32])
 def test_electron_preset_reports_a_showering_secondary(dtype):
-    """With the critical energy lowered below the Michel spectrum the Michel electron showers: the electron preset
-    (no secondary shower slots) reports it instead of dropping its energy silently."""
+    """With the critical energy lowered below almost all of the Michel spectrum the Michel electron showers: the
+    electron preset (no secondary shower slots) reports it instead of dropping its energy silently."""
     p, ev, key = params(dtype), stopping_mu_plus(dtype), jax.random.PRNGKey(7)
-    p["ec"] = jnp.asarray(5.0, p["x0"].dtype)
+    p["ec"] = jnp.asarray(1.0, p["x0"].dtype)
     ref = sim.sampled_deposits(MU2, p, ev, key)
     r = sim.sampled_deposits(ds.speed_preset(MU2, "electron"), p, ev, key)
-    assert int(r.diag["shower_overflow"]) >= 1 and float(r.diag["e_shower_dropped"]) > 5.0
+    assert int(r.diag["shower_overflow"]) >= 1 and float(r.diag["e_shower_dropped"]) > 1.0
     assert float(r.edep.sum()) < float(ref.edep.sum())
 
 

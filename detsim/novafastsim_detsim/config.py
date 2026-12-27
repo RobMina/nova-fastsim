@@ -235,8 +235,9 @@ class Settings:
 # Speed presets for the sampled path: per-sample capacities and the scan unroll. Every capacity fails closed (the
 # diagnostics count what would be dropped and must be 0), so a preset gives the response of the plain settings up to
 # round-off (``scan_unroll``) or says it did not. "muon": single muons (no showering primary; sized on a muon-gun
-# sample); "electron": electron showers with no showering secondary (no Michel or delta-ray electron above the
-# critical energy, as in the electron sample it was sized on), on a model whose showers are all pieces
+# sample; the brem-photon capacity acts on events with more slots than it); "electron": electron showers with no
+# showering secondary (none can occur without muons: electrons emit no delta rays and Michel electrons come only from
+# muons), on a model whose showers are all pieces
 # (``stoch_frac`` 1, so the mean shower's ``n_long * 2 n_rad * n_phi`` rows carry no energy; with a mean-shower part
 # one shower needs those rows, 2304 at the default binning, and ``capacity_overflow`` reports it).
 # ``SPEED_HIT_CAPACITY``: the read-out channels per event kept by ``sim.sparse_hits``. Both read-only.
