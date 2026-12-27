@@ -1,6 +1,6 @@
 """Speed presets (``config.SPEED_PRESETS``): per-sample capacities and the scan unroll. Every capacity fails closed,
 so a preset gives the response, the hits and the gradients of the plain settings, or its diagnostics report what it
-dropped (an electron's shower under the muon preset)."""
+dropped (an electron's shower under the muon preset, a showering Michel electron under the electron preset)."""
 
 import importlib.util
 from dataclasses import replace
@@ -23,7 +23,7 @@ MU2 = ds.Detector(GEOM, replace(ds.Settings(), track_stoch=True, subcritical_tra
 BASE = ds.default_params(GEOM)
 ME, MMU = 0.51099895, 105.6583755
 FIELDS = ("edep", "evis", "pe", "time", "adc", "p_hit")
-OVERFLOWS = ("capacity_overflow", "channel_overflow", "photon_overflow", "shower_overflow")
+OVERFLOWS = ("capacity_overflow", "channel_overflow", "photon_overflow", "shower_overflow", "brem_photon_overflow")
 
 
 @pytest.fixture(autouse=True, scope="module")
@@ -47,6 +47,12 @@ def muons(dtype):
     a, b = mom(600.0, MMU), mom(120.0, MMU)
     return ds.make([-13, 13], [[-10.0, 8.0, 25.0], [4.0, -6.0, 60.0]], [[0.3 * a, 0.0, a], [0.0, 0.1 * b, b]],
                    dtype=dtype)
+
+
+def stopping_mu_plus(dtype):
+    """A 120 MeV mu+ that stops and decays (a Michel electron)."""
+    b = mom(120.0, MMU)
+    return ds.make([-13], [[4.0, -6.0, 60.0]], [[0.0, 0.1 * b, b]], dtype=dtype)
 
 
 def electron(dtype, T=800.0):
@@ -97,6 +103,7 @@ def test_muon_preset_keeps_the_muons(dtype, rtol):
     got = sim.sampled_deposits(ds.speed_preset(MU2, "muon"), p, ev, key)
     assert overflow(got) == {k: 0 for k in OVERFLOWS}
     assert float(got.diag["e_shower_dropped"]) == 0.0 and float(got.diag["e_photon_dropped"]) == 0.0
+    assert float(got.diag["e_brem_photon_dropped"]) == 0.0
     assert float(ref.edep.sum()) > 50.0
     assert_same(got, ref, rtol)
 
@@ -126,9 +133,22 @@ def test_electron_preset_keeps_the_electron(dtype, rtol):
     p["stoch_frac"] = jnp.asarray(1.0, p["x0"].dtype)              # showers all pieces, as the preset was sized on
     ref = sim.sampled_deposits(MU2, p, ev, key)
     got = sim.sampled_deposits(ds.speed_preset(MU2, "electron"), p, ev, key)
-    assert overflow(got) == {k: 0 for k in ("capacity_overflow", "channel_overflow")}
+    assert overflow(got) == {k: 0 for k in ("capacity_overflow", "channel_overflow", "shower_overflow")}
+    assert float(got.diag["e_shower_dropped"]) == 0.0
     assert float(ref.edep.sum()) > 50.0
     assert_same(got, ref, rtol)
+
+
+@pytest.mark.parametrize("dtype", [jnp.float64, jnp.float32])
+def test_electron_preset_reports_a_showering_secondary(dtype):
+    """With the critical energy lowered below almost all of the Michel spectrum the Michel electron showers: the
+    electron preset (no secondary shower slots) reports it instead of dropping its energy silently."""
+    p, ev, key = params(dtype), stopping_mu_plus(dtype), jax.random.PRNGKey(7)
+    p["ec"] = jnp.asarray(1.0, p["x0"].dtype)
+    ref = sim.sampled_deposits(MU2, p, ev, key)
+    r = sim.sampled_deposits(ds.speed_preset(MU2, "electron"), p, ev, key)
+    assert int(r.diag["shower_overflow"]) >= 1 and float(r.diag["e_shower_dropped"]) > 1.0
+    assert float(r.edep.sum()) < float(ref.edep.sum())
 
 
 def test_electron_preset_reports_a_mean_shower_beyond_it():
