@@ -228,6 +228,9 @@ class Settings:
         k = self.scan_unroll
         if isinstance(k, bool) or not isinstance(k, numbers.Integral) or k < 1:     # True would mean a full unroll to JAX
             raise ValueError(f"Settings.scan_unroll must be an integer >= 1, got {k!r}")
+        c = self.readout_capacity     # checked here, not at trace time: True == 1 and 2.0 == 2 hash alike in jit caches
+        if isinstance(c, bool) or not isinstance(c, numbers.Integral) or c < 0:
+            raise ValueError(f"Settings.readout_capacity must be an integer >= 0, got {c!r}")
 
     def readout(self) -> Readout:
         return Readout(n_samples=self.n_samples, tick=self.tick, dcs_lag=self.dcs_lag)

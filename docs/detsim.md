@@ -75,9 +75,9 @@ detection term) and never differentiate the sampled chain, following the hep-sim
   zero-charge channel, which does not depend on the time. `diag["channel_overflow"]` counts lit channels beyond the
   capacity and must be 0.
 - `Settings.readout_capacity` (default 0 = off): `sim.sampled` draws the photoelectron counts of the sampled read-out
-  for the lit channels only (expected photoelectrons not zero), at most this many per event, through
+  for the lit channels only (expected photoelectrons nonzero in float32), at most this many per event, through
   scint-fibre-fastsim's `nova_apd.sample_live`, which gives the hits of the dense draw bit for bit (same random
-  numbers). It needs a JAX whose Poisson sampler it can reproduce on a subset and raises otherwise. The gain, noise
+  numbers). It needs jax >= 0.12.1 (hence Python >= 3.12) and raises on an older JAX. The gain, noise
   and time draws stay dense: an unlit channel can still fire on noise. `diag["readout_overflow"]` counts lit channels
   beyond the capacity (they get no photoelectrons) and must be 0.
 - `Settings.photon_capacity` (default 0 = off; with `n_shower_photons` > 0): each shower call (the primary particles'
