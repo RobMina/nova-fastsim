@@ -42,7 +42,7 @@ class Response(NamedTuple):
                     # photon_overflow and e_photon_dropped (photon_capacity, sampled path), shower_overflow and
                     # e_shower_dropped (primary_ and secondary_shower_capacity, sampled path), brem_overflow (without
                     # primary_brem, sampled path), brem_photon_overflow and e_brem_photon_dropped
-                    # (brem_photon_capacity, sampled path)
+                    # (brem_photon_capacity, sampled path), readout_overflow (readout_capacity, sim.sampled)
 
 
 class Hits(NamedTuple):
@@ -232,13 +232,22 @@ def sampled_deposits(det: Detector, params, particles: Particles, key) -> Respon
 @partial(jax.jit, static_argnums=0)
 def sampled(det: Detector, params, particles: Particles, key) -> tuple[Response, Hits]:
     """A response and one sampled readout of one event. With ``Settings.n_stoch == 0`` the response is the expected
-    one; otherwise it is one draw of the stochastic deposit tier (:func:`sampled_deposits`)."""
+    one; otherwise it is one draw of the stochastic deposit tier (:func:`sampled_deposits`). With
+    ``Settings.readout_capacity > 0`` the photoelectron counts are drawn for at most that many lit channels (expected
+    photoelectrons nonzero in float32; ``nova_apd.sample_live``: the same hits bit for bit), and
+    ``diag["readout_overflow"]`` counts lit channels beyond it, which get no photoelectrons; it must be 0."""
     if det.settings.n_stoch > 0 or det.settings.track_stoch:
         key, k_dep = jax.random.split(key)
         r = sampled_deposits(det, params, particles, k_dep)
     else:
         r = expected(det, params, particles)
-    return r, Hits(*nova_apd.sample(key, r.pe, r.time, config.apd(params), det.settings.readout(), apd_groups(det)))
+    ap, ro, groups = config.apd(params), det.settings.readout(), apd_groups(det)
+    cap = min(int(det.settings.readout_capacity), det.n_channels)   # checked by Settings; slots beyond the channels
+    if cap == 0:                                                     # would only cost time
+        return r, Hits(*nova_apd.sample(key, r.pe, r.time, ap, ro, groups))
+    *h, over = nova_apd.sample_live(key, r.pe, r.time, ap, ro, groups, capacity=cap)
+    return r._replace(diag={**r.diag, "readout_overflow": over}), Hits(*h)
+
 
 
 def sparse_hits(h: Hits, cap: int) -> SparseHits:
