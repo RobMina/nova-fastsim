@@ -15,4 +15,4 @@ include = ["novafastsim_calib*"]
 
 [project.optional-dependencies]
 # same pin as detsim
-fibre = ["scint-fibre-fastsim @ git+https://github.com/RobMina/scint-fibre-fastsim.git@7f6d1bbbfb6439eaa5db735193e0fea757fcd73b"]
+fibre = ["scint-fibre-fastsim @ git+https://github.com/RobMina/scint-fibre-fastsim.git@16f1b595b02917469d4f7614a09186540083acf1"]

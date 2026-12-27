@@ -217,6 +217,7 @@ class Settings:
     primary_brem: bool = True  # primary e tracks emit brem photons (False: none, slots kept dead; such tracks reported)
     brem_photon_capacity: int = 0  # live brem photons per event converted and stepped (0 = all; the others lost)
     channel_capacity: int = 0  # lit channels per event given the expected front-end response (0 = all channels)
+    readout_capacity: int = 0  # lit channels per sampled event given a Poisson photoelectron draw (0 = all)
     scan_unroll: int = 1      # track steps per iteration of the stepping scans (fewer, fatter loop steps; round-off only)
     apd_group: int = 0        # cells per plane that share an APD / front-end board (crosstalk groups; 0 = none)
     n_samples: int = 8        # readout samples after the hit

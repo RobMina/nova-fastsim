@@ -12,6 +12,7 @@ stochastic deposit tier, differentiable in the parameters at fixed random number
 
 from __future__ import annotations
 
+import numbers
 from functools import lru_cache, partial
 from typing import NamedTuple
 
@@ -232,13 +233,28 @@ def sampled_deposits(det: Detector, params, particles: Particles, key) -> Respon
 @partial(jax.jit, static_argnums=0)
 def sampled(det: Detector, params, particles: Particles, key) -> tuple[Response, Hits]:
     """A response and one sampled readout of one event. With ``Settings.n_stoch == 0`` the response is the expected
-    one; otherwise it is one draw of the stochastic deposit tier (:func:`sampled_deposits`)."""
+    one; otherwise it is one draw of the stochastic deposit tier (:func:`sampled_deposits`). With
+    ``Settings.readout_capacity > 0`` the photoelectron counts are drawn for at most that many lit channels
+    (``nova_apd.sample_live``: the same hits bit for bit) and ``diag["readout_overflow"]`` counts lit channels beyond
+    it, which get no photoelectrons; it must be 0."""
     if det.settings.n_stoch > 0 or det.settings.track_stoch:
         key, k_dep = jax.random.split(key)
         r = sampled_deposits(det, params, particles, k_dep)
     else:
         r = expected(det, params, particles)
-    return r, Hits(*nova_apd.sample(key, r.pe, r.time, config.apd(params), det.settings.readout(), apd_groups(det)))
+    ap, ro, groups = config.apd(params), det.settings.readout(), apd_groups(det)
+    cap = _readout_capacity(det.settings)
+    if cap == 0:
+        return r, Hits(*nova_apd.sample(key, r.pe, r.time, ap, ro, groups))
+    *h, over = nova_apd.sample_live(key, r.pe, r.time, ap, ro, groups, capacity=cap)
+    return r._replace(diag={**r.diag, "readout_overflow": over}), Hits(*h)
+
+
+def _readout_capacity(s_) -> int:
+    cap = s_.readout_capacity
+    if not isinstance(cap, numbers.Integral) or isinstance(cap, bool) or cap < 0:
+        raise ValueError(f"Settings.readout_capacity must be an integer >= 0, got {cap!r}")
+    return int(cap)
 
 
 def sparse_hits(h: Hits, cap: int) -> SparseHits:
