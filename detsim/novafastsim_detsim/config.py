@@ -235,14 +235,16 @@ class Settings:
 # Speed presets for the sampled path: per-sample capacities and the scan unroll. Every capacity fails closed (the
 # diagnostics count what would be dropped and must be 0), so a preset gives the response of the plain settings up to
 # round-off (``scan_unroll``) or says it did not. "muon": single muons (no showering primary; sized on a muon-gun
-# sample); "electron": electron showers, sized on a model whose showers are all pieces (``stoch_frac`` 1, so the mean
-# shower's ``n_long * 2 n_rad * n_phi`` rows carry no energy; with a mean-shower part one shower needs those rows,
-# 2304 at the default binning, and ``capacity_overflow`` reports it). ``SPEED_HIT_CAPACITY``: the read-out channels
-# per event kept by ``sim.sparse_hits``. Both read-only.
+# sample); "electron": electron showers with no showering secondary (no Michel or delta-ray electron above the
+# critical energy, as in the electron sample it was sized on), on a model whose showers are all pieces
+# (``stoch_frac`` 1, so the mean shower's ``n_long * 2 n_rad * n_phi`` rows carry no energy; with a mean-shower part
+# one shower needs those rows, 2304 at the default binning, and ``capacity_overflow`` reports it).
+# ``SPEED_HIT_CAPACITY``: the read-out channels per event kept by ``sim.sparse_hits``. Both read-only.
 SPEED_PRESETS = MappingProxyType({
     "muon": MappingProxyType({"segment_capacity": 512, "channel_capacity": 512, "photon_capacity": 64,
-                              "primary_shower_capacity": 0, "scan_unroll": 4}),
-    "electron": MappingProxyType({"segment_capacity": 2048, "channel_capacity": 1024, "scan_unroll": 4}),
+                              "primary_shower_capacity": 0, "brem_photon_capacity": 32, "scan_unroll": 4}),
+    "electron": MappingProxyType({"segment_capacity": 2048, "channel_capacity": 1024, "secondary_shower_capacity": 0,
+                                  "scan_unroll": 4}),
 })
 SPEED_HIT_CAPACITY = MappingProxyType({"muon": 512, "electron": 1024})
 
