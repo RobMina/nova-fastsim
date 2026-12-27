@@ -15,7 +15,7 @@ dependencies = [
     # fit and gradient-check tooling shared with the other fast simulations; same pin as core
     "hep-simlib @ git+https://github.com/RobMina/hep-simlib.git@18cd80e326313633ac9a800b5ad324dd3a8d276d",
     # cell, cell optics and NOvA APD backend; same pin as calib[fibre]
-    "scint-fibre-fastsim @ git+https://github.com/RobMina/scint-fibre-fastsim.git@9057160086929d40984119d968ea2668d9a3a2c8",
+    "scint-fibre-fastsim @ git+https://github.com/RobMina/scint-fibre-fastsim.git@18f1e97ed4443c015f0313bb6d472f42cd1c116a",
 ]
 
 [project.optional-dependencies]
