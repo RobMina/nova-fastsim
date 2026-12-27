@@ -135,7 +135,7 @@ X64_OFF = textwrap.dedent("""
     p = ds.to_device(ds.default_params(geom), jnp.float32)
     pm = float(np.sqrt(500.0 ** 2 + 2 * 500.0 * 105.6583755))
     ev = ds.make([-13], [[-10.0, 8.0, 25.0]], [[0.3 * pm, 0.0, pm]], dtype=jnp.float32)
-    s = ds.Settings(track_stoch=True, n_delta=8, n_brem=3, secondary_steps=24)
+    s = ds.Settings(track_stoch=True, subcritical_tracks=True, n_delta=8, n_brem=3, secondary_steps=24)
     key = jax.random.PRNGKey(3)
     r0, h0 = jax.jit(lambda q: sim.sampled(ds.Detector(geom, s), q, ev, key))(p)
     det = ds.Detector(geom, replace(s, readout_capacity=256))
