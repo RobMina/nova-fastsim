@@ -43,6 +43,8 @@ jobs:
           pip install -e 'core[test,bench]' -e calib -e ldm -e beamline -e detsim   # bench: hep-simbench for the D1 rescoring tests
       - name: Pytest
         run: python -m pytest -q -rs
+        env:   # a recent JAX: the live read-out must be supported there (tests/test_detsim_speed_preset.py)
+          NOVAFASTSIM_REQUIRE_LIVE_READOUT: ${{ matrix.python-version == '3.12' && '1' || '' }}
       - name: CLI smoke
         run: |
           python -m novafastsim_detsim describe > /dev/null
