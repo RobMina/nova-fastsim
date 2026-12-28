@@ -116,8 +116,11 @@ so. Which particles shower (against the critical energy) and the shower-capacity
 tracks; the photon-capacity accounting is that of the float32 photons, summed in float64. No effect in a float32 run.
 
 Speed presets set these per sample: `speed_preset(detector, "muon")` (single muons: `segment_capacity` and
-`channel_capacity` 512, `photon_capacity` 64, `primary_shower_capacity` 0, `brem_photon_capacity` 32, `scan_unroll` 4)
-and `"electron"` (`segment_capacity` 2048, `channel_capacity` 1024, `secondary_shower_capacity` 0, `scan_unroll` 4);
+`channel_capacity` 512, `photon_capacity` 64, `primary_shower_capacity` 0, `brem_photon_capacity` 32,
+`readout_capacity` 512, `scan_unroll` 4) and `"electron"` (`segment_capacity` 2048, `channel_capacity` 1024,
+`secondary_shower_capacity` 0, `readout_capacity` 1024, `scan_unroll` 4). `readout_capacity` is set only where the
+live photoelectron draw reproduces the dense one (jax >= 0.12.1); elsewhere the preset leaves it at the detector's
+value (0 by default), which gives the same hits drawn densely;
 `SPEED_HIT_CAPACITY` holds the matching read-out capacity for `sim.sparse_hits` (512 and 1024), and the throughput
 harness takes `--preset`. They change only the work done: every capacity fails closed, so a preset gives the plain
 settings' response up to round-off (`scan_unroll`; tested for muons and for an electron whose shower is all pieces) or

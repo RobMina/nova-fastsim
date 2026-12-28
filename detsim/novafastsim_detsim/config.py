@@ -244,21 +244,35 @@ class Settings:
 # muons), on a model whose showers are all pieces
 # (``stoch_frac`` 1, so the mean shower's ``n_long * 2 n_rad * n_phi`` rows carry no energy; with a mean-shower part
 # one shower needs those rows, 2304 at the default binning, and ``capacity_overflow`` reports it).
+# ``readout_capacity`` (the lit channels whose photoelectrons ``sim.sampled`` draws) gives the dense draw's hits bit for
+# bit; it needs a JAX whose Poisson sampler can be reproduced on a subset (jax >= 0.12.1), so ``speed_preset`` sets it
+# only where that holds and leaves it 0 (the dense draw, same hits) elsewhere.
 # ``SPEED_HIT_CAPACITY``: the read-out channels per event kept by ``sim.sparse_hits``. Both read-only.
 SPEED_PRESETS = MappingProxyType({
     "muon": MappingProxyType({"segment_capacity": 512, "channel_capacity": 512, "photon_capacity": 64,
-                              "primary_shower_capacity": 0, "brem_photon_capacity": 32, "scan_unroll": 4}),
+                              "primary_shower_capacity": 0, "brem_photon_capacity": 32, "readout_capacity": 512,
+                              "scan_unroll": 4}),
     "electron": MappingProxyType({"segment_capacity": 2048, "channel_capacity": 1024, "secondary_shower_capacity": 0,
-                                  "scan_unroll": 4}),
+                                  "readout_capacity": 1024, "scan_unroll": 4}),
 })
 SPEED_HIT_CAPACITY = MappingProxyType({"muon": 512, "electron": 1024})
 
 
 def speed_preset(detector: "Detector", name: str) -> "Detector":
-    """``detector`` with the settings of speed preset ``name`` (:data:`SPEED_PRESETS`); the others unchanged."""
+    """``detector`` with the settings of speed preset ``name`` (:data:`SPEED_PRESETS`); the others unchanged.
+    ``readout_capacity`` is set only where the live photoelectron draw reproduces the dense one (otherwise the
+    detector's own value is kept, 0 by default: the same hits, drawn densely)."""
     if name not in SPEED_PRESETS:
         raise ValueError(f"unknown speed preset {name!r}; known: {sorted(SPEED_PRESETS)}")
-    return replace(detector, settings=replace(detector.settings, **SPEED_PRESETS[name]))
+    values = dict(SPEED_PRESETS[name])
+    if values.get("readout_capacity", 0) and not _live_readout_supported():
+        del values["readout_capacity"]
+    return replace(detector, settings=replace(detector.settings, **values))
+
+
+def _live_readout_supported() -> bool:
+    from scintfibrefastsim import live_poisson_jax          # imported here: it checks itself against JAX's draw once
+    return live_poisson_jax.live_poisson_supported()
 
 
 @dataclass(frozen=True)

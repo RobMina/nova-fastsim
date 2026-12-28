@@ -1,6 +1,7 @@
 """Speed presets (``config.SPEED_PRESETS``): per-sample capacities and the scan unroll. Every capacity fails closed,
 so a preset gives the response, the hits and the gradients of the plain settings, or its diagnostics report what it
-dropped (an electron's shower under the muon preset, a showering Michel electron under the electron preset)."""
+dropped (an electron's shower under the muon preset, a showering Michel electron under the electron preset). The live
+read-out (``readout_capacity``) gives the dense draw's hits bit for bit and is set only where JAX allows it."""
 
 import importlib.util
 from dataclasses import replace
@@ -15,6 +16,7 @@ import jax.numpy as jnp  # noqa: E402
 
 ds = pytest.importorskip("novafastsim_detsim")
 from novafastsim_detsim import config, sim  # noqa: E402
+from scintfibrefastsim import live_poisson_jax  # noqa: E402
 
 GEOM = ds.Geometry(n_planes=64, n_cells=48)
 MU2 = ds.Detector(GEOM, replace(ds.Settings(), track_stoch=True, subcritical_tracks=True, shower_containment=0.01,
@@ -22,6 +24,7 @@ MU2 = ds.Detector(GEOM, replace(ds.Settings(), track_stoch=True, subcritical_tra
                                 n_stoch=64, n_shower_photons=64, stoch_as_shower=True, quench_own_dedx=True))
 BASE = ds.default_params(GEOM)
 ME, MMU = 0.51099895, 105.6583755
+LIVE = live_poisson_jax.live_poisson_supported()
 FIELDS = ("edep", "evis", "pe", "time", "adc", "p_hit")
 OVERFLOWS = ("capacity_overflow", "channel_overflow", "photon_overflow", "shower_overflow", "brem_photon_overflow")
 
@@ -77,7 +80,9 @@ def test_presets_are_settings():
     for name, values in config.SPEED_PRESETS.items():
         assert set(values) <= names
         det = ds.speed_preset(MU2, name)
-        assert all(getattr(det.settings, k) == v for k, v in values.items())
+        want = {k: (v if LIVE or k != "readout_capacity" else MU2.settings.readout_capacity) for k, v in values.items()}
+        assert values["readout_capacity"] > 0
+        assert all(getattr(det.settings, k) == v for k, v in want.items())
         assert det.geometry == MU2.geometry and det.settings.n_delta == MU2.settings.n_delta   # the rest unchanged
     with pytest.raises(ValueError, match="unknown speed preset"):
         ds.speed_preset(MU2, "pion")
@@ -114,6 +119,7 @@ def test_muon_preset_keeps_the_read_out(dtype):
     _, h0 = sim.sampled(MU2, p, ev, key)
     r, h = sim.sampled(ds.speed_preset(MU2, "muon"), p, ev, key)
     assert overflow(r) == {k: 0 for k in OVERFLOWS}
+    assert int(r.diag.get("readout_overflow", 0)) == 0 and ("readout_overflow" in r.diag) == LIVE
     sp = sim.sparse_hits(h, ds.SPEED_HIT_CAPACITY["muon"])
     assert int(sp.overflow) == 0
     a, b = np.asarray(h.hit).astype(bool), np.asarray(h0.hit).astype(bool)
@@ -173,3 +179,36 @@ def test_muon_preset_keeps_the_gradients():
     g1 = jax.jit(jax.grad(lambda t: f(t, ds.speed_preset(MU2, "muon"))))(theta)
     assert np.all(np.asarray(g0[:2]) != 0.0)
     np.testing.assert_allclose(np.asarray(g1), np.asarray(g0), rtol=1e-9, atol=1e-12 * float(np.abs(g0).max()))
+
+
+@pytest.mark.skipif(not LIVE, reason="this JAX cannot reproduce jax.random.poisson on a subset")
+@pytest.mark.parametrize("dtype", [jnp.float64, jnp.float32])
+@pytest.mark.parametrize("name", ["muon", "electron"])
+def test_preset_read_out_is_the_dense_draw(name, dtype):
+    """The preset's live read-out against the same preset with the dense draw: one program each, the same response,
+    so the hits must agree bit for bit."""
+    p, key = params(dtype), jax.random.PRNGKey(7)
+    ev = muons(dtype) if name == "muon" else electron(dtype)
+    if name == "electron":
+        p["stoch_frac"] = jnp.asarray(1.0, p["x0"].dtype)
+    live = ds.speed_preset(MU2, name)
+    assert live.settings.readout_capacity == config.SPEED_PRESETS[name]["readout_capacity"]
+    dense = ds.Detector(GEOM, replace(live.settings, readout_capacity=0))
+    r0, h0 = sim.sampled(dense, p, ev, key)
+    r1, h1 = sim.sampled(live, p, ev, key)
+    assert int(r1.diag["readout_overflow"]) == 0 and "readout_overflow" not in r0.diag
+    np.testing.assert_array_equal(np.asarray(r1.pe), np.asarray(r0.pe))
+    assert np.asarray(h0.hit).any()
+    for f in ("pe", "adc", "time", "hit"):
+        np.testing.assert_array_equal(np.asarray(getattr(h1, f)), np.asarray(getattr(h0, f)))
+
+
+def test_presets_leave_the_read_out_dense_where_the_live_draw_is_unsupported(monkeypatch):
+    monkeypatch.setattr(live_poisson_jax, "live_poisson_supported", lambda: False)
+    for name, values in config.SPEED_PRESETS.items():
+        s = ds.speed_preset(MU2, name).settings
+        assert s.readout_capacity == MU2.settings.readout_capacity == 0
+        assert all(getattr(s, k) == v for k, v in values.items() if k != "readout_capacity")
+    monkeypatch.setattr(live_poisson_jax, "live_poisson_supported", lambda: True)
+    for name, values in config.SPEED_PRESETS.items():
+        assert ds.speed_preset(MU2, name).settings.readout_capacity == values["readout_capacity"]
