@@ -4,6 +4,8 @@ dropped (an electron's shower under the muon preset, a showering Michel electron
 read-out (``readout_capacity``) gives the dense draw's hits bit for bit and is set only where JAX allows it."""
 
 import importlib.util
+import os
+import warnings
 from dataclasses import replace
 from pathlib import Path
 
@@ -203,12 +205,22 @@ def test_preset_read_out_is_the_dense_draw(name, dtype):
         np.testing.assert_array_equal(np.asarray(getattr(h1, f)), np.asarray(getattr(h0, f)))
 
 
+def test_live_read_out_is_supported_where_ci_requires_it():
+    """CI sets NOVAFASTSIM_REQUIRE_LIVE_READOUT on a row with a recent JAX, so a JAX change that breaks the live draw
+    fails there instead of silently turning the presets dense."""
+    if os.environ.get("NOVAFASTSIM_REQUIRE_LIVE_READOUT"):
+        assert LIVE, f"the live read-out is not supported in jax {jax.__version__}"
+
+
 def test_presets_leave_the_read_out_dense_where_the_live_draw_is_unsupported(monkeypatch):
     monkeypatch.setattr(live_poisson_jax, "live_poisson_supported", lambda: False)
     for name, values in config.SPEED_PRESETS.items():
-        s = ds.speed_preset(MU2, name).settings
+        with pytest.warns(RuntimeWarning, match="read-out stays dense"):
+            s = ds.speed_preset(MU2, name).settings
         assert s.readout_capacity == MU2.settings.readout_capacity == 0
         assert all(getattr(s, k) == v for k, v in values.items() if k != "readout_capacity")
     monkeypatch.setattr(live_poisson_jax, "live_poisson_supported", lambda: True)
     for name, values in config.SPEED_PRESETS.items():
-        assert ds.speed_preset(MU2, name).settings.readout_capacity == values["readout_capacity"]
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")                                # no warning where it is supported
+            assert ds.speed_preset(MU2, name).settings.readout_capacity == values["readout_capacity"]

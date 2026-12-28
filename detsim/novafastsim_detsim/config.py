@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import math
 import numbers
+import warnings
 from dataclasses import asdict, dataclass, field, fields, replace
 from types import MappingProxyType
 
@@ -245,8 +246,10 @@ class Settings:
 # (``stoch_frac`` 1, so the mean shower's ``n_long * 2 n_rad * n_phi`` rows carry no energy; with a mean-shower part
 # one shower needs those rows, 2304 at the default binning, and ``capacity_overflow`` reports it).
 # ``readout_capacity`` (the lit channels whose photoelectrons ``sim.sampled`` draws) gives the dense draw's hits bit for
-# bit; it needs a JAX whose Poisson sampler can be reproduced on a subset (jax >= 0.12.1), so ``speed_preset`` sets it
-# only where that holds and leaves it 0 (the dense draw, same hits) elsewhere.
+# bit; it needs a JAX whose Poisson sampler can be reproduced on a subset (``live_poisson_supported()``: jax 0.12.1,
+# partitionable threefry), so ``speed_preset`` sets it only where that holds and otherwise keeps the detector's own
+# value (0 by default: the dense draw, same hits) with a warning. So ``SPEED_PRESETS[name]`` is what a preset sets
+# where the live draw is supported; apply presets with ``speed_preset``.
 # ``SPEED_HIT_CAPACITY``: the read-out channels per event kept by ``sim.sparse_hits``. Both read-only.
 SPEED_PRESETS = MappingProxyType({
     "muon": MappingProxyType({"segment_capacity": 512, "channel_capacity": 512, "photon_capacity": 64,
@@ -267,11 +270,17 @@ def speed_preset(detector: "Detector", name: str) -> "Detector":
     values = dict(SPEED_PRESETS[name])
     if values.get("readout_capacity", 0) and not _live_readout_supported():
         del values["readout_capacity"]
+        warnings.warn(f"speed preset {name!r}: this JAX cannot reproduce its Poisson draw on a subset, so the read-out "
+                      f"stays dense (readout_capacity {detector.settings.readout_capacity}; the same hits, slower)",
+                      RuntimeWarning, stacklevel=2)
     return replace(detector, settings=replace(detector.settings, **values))
 
 
 def _live_readout_supported() -> bool:
-    from scintfibrefastsim import live_poisson_jax          # imported here: it checks itself against JAX's draw once
+    try:                                                     # imported here: config itself does not import JAX
+        from scintfibrefastsim import live_poisson_jax
+    except ImportError:                                      # a scint-fibre-fastsim without the live draw
+        return False
     return live_poisson_jax.live_poisson_supported()
 
 

@@ -20,8 +20,9 @@ split (deposit draw, cell response, readout sampling) and per-energy-group rates
 gives SU per hour (billing / 10) and SU per event. Paths come from the arguments; nothing site-specific is stored
 here. ``--check-out`` writes per-event summaries (same keys on every device) for ``compare``; ``--check-cells N`` adds
 the ``[P, C]`` hit arrays of the first N events. ``--preset muon|electron`` applies a speed preset
-(``config.SPEED_PRESETS``: per-sample capacities and the scan unroll, all failing closed) and its read-out capacity
-(unless ``--hit-capacity`` is given); ``--settings key=value`` then overrides ``Settings`` fields after the model is
+(``config.SPEED_PRESETS``: per-sample capacities and the scan unroll, all failing closed; the record's
+``model.live_readout`` says whether its ``readout_capacity`` took effect) and its hit capacity (unless
+``--hit-capacity`` is given); ``--settings key=value`` then overrides ``Settings`` fields after the model is
 built (none by default); the capacity diagnostics (``capacity_overflow``, ``channel_overflow``,
 ``photon_overflow``, ``shower_overflow``, ``brem_overflow``, ``brem_photon_overflow``, ``readout_overflow``, present
 only when the code reports them) are summed over the cold pass into ``diag_overflow``.
@@ -359,6 +360,7 @@ def cmd_run(a):
                                                                         "readout_capacity", "scan_unroll")
                                   if hasattr(det.settings, k)},
                      "preset": a.preset, "settings_overrides": over,
+                     "live_readout": int(getattr(det.settings, "readout_capacity", 0)) > 0,
                      "planes_cells": [det.geometry.n_planes, det.geometry.n_cells]},
            "events": {"files": [{"file": Path(p).name, "sha256": sha256(p)} for p in a.hepevt], "n": int(n),
                       "select": a.select, "particles_per_event": int(np.asarray(parts_host.pdg).shape[1]),
